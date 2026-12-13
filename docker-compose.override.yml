@@ -118,7 +118,7 @@ services:
   # Cloudflare credentials and gives hostnames that stay. The throwaway kind
   # needs no account and no service -- it is a one-off `docker run`.
   #
-  #   forge tunnel login && forge tunnel add <site> <hostname>
+  #   forge tunnel login <domain> && forge tunnel add <site> <hostname>
   #   forge tunnel on
   #
   # config.yml is generated; the mapping it comes from lives next to it in

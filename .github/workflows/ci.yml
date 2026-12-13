@@ -21,12 +21,18 @@ jobs:
           shellcheck --severity=warning \
             install.sh bootstrap.sh install_cert.sh setup-local-dns.sh aliases.bash \
             lib/menu.sh lib/compose.sh lib/version.sh lib/skill.sh \
-            .github/scripts/serve.sh \
+            .github/scripts/serve.sh .github/scripts/tunnel-zones.sh \
             uninstall.sh bin/forge \
             docker-library/nginx/config_files/docker-entrypoint.sh \
             docker-library/php/config_files/docker-php-entrypoint \
             docker-library/php/config_files/xdebug \
             docker-library/httpd/config_files/docker-entrypoint.sh
+
+      # A Cloudflare login covers one domain, and cloudflared given a hostname
+      # outside it creates the wrong record instead of failing. Checked against
+      # a fake cloudflared that does the same, so no account is needed.
+      - name: forge tunnel picks the login for the hostname's domain
+        run: .github/scripts/tunnel-zones.sh
 
       # `forge` exists so the common commands are one word; a page that teaches
       # `docker compose up` instead is how it stayed undiscovered until someone

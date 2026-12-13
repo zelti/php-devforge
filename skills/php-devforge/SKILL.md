@@ -114,7 +114,7 @@ Over your own Cloudflare domain instead, for hostnames that stay and several
 sites at once:
 
 ```bash
-forge tunnel login                              # browser, once
+forge tunnel login you.com                      # browser, once per domain
 forge tunnel add my-app my-app.tunnel.you.com [--php 8.3]
 forge tunnel on                                 # background, survives a restart
 forge tunnel status | off

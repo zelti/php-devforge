@@ -10,7 +10,7 @@
    detecta bastante
 4. Abre un pull request describiendo qué cambia y por qué
 
-La CI construye las tres versiones de PHP, ejecuta el instalador, configura el DNS,
+La CI construye todas las versiones de PHP (también la preview), ejecuta el instalador, configura el DNS,
 comprueba que un `.php` nunca se sirve como código fuente, que los archivos creados
 en los contenedores son tuyos, y que Apache y nginx sirven lo mismo. Si está en
 verde, funciona en una máquina que no es la tuya.
@@ -30,6 +30,18 @@ el tag y el Release de GitHub pasan solos desde ahí: un cambio en `VERSION` que
 llega a `main` se etiqueta automáticamente
 (`.github/workflows/tag-on-version-bump.yml`), y ese tag crea el Release
 (`.github/workflows/release.yml`, `gh release create --generate-notes`).
+
+**Qué número se sube.** Hasta la 1.0 el primer número se queda en 0:
+
+| Se sube | Cuándo | Por ejemplo |
+|---|---|---|
+| el del medio (0.**5**.0) | hay algo nuevo grande, o algo que el usuario tiene que saber o hacer | una versión de PHP nueva; sacar una que llegó al fin de su soporte; cambiar la versión por defecto; un cambio en `.env` o en cómo se instala |
+| el último (0.5.**1**) | arreglos y mejoras que no le piden nada a nadie | bugs; un comando o una opción nueva pequeña; documentación; reemplazar una extensión fijada de una preview por su versión estable |
+
+PHP saca una versión al año, en noviembre, así que eso solo ya mueve el número
+del medio más o menos una vez al año. Que una preview deje de serlo (se borra su
+archivo en `pie/`) sube el último número, y se menciona en las notas. Después de
+la 1.0, el primer número sube solo cuando actualizar obliga a cambiar algo.
 
 Las notas se agrupan solas por etiqueta (`.github/release.yml`): `enhancement`,
 `bug`, `documentation` — las mismas que el repo ya trae. Una etiqueta por PR,

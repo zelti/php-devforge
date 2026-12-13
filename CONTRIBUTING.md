@@ -10,7 +10,7 @@
    so it catches a fair amount
 4. Open a pull request describing what changes and why
 
-CI builds all three PHP versions, runs the installer, configures DNS, checks that a
+CI builds every PHP version (the preview too), runs the installer, configures DNS, checks that a
 `.php` is never served as source, that files created in the containers belong to
 you, and that both Apache and nginx serve the same sites. If it is green, it works
 somewhere other than your laptop.
@@ -30,6 +30,18 @@ tagging and the GitHub Release both happen on their own from there:
 a `VERSION` change landing on `main` gets tagged automatically
 (`.github/workflows/tag-on-version-bump.yml`), and that tag push creates the
 Release (`.github/workflows/release.yml`, `gh release create --generate-notes`).
+
+**Which number goes up.** Until 1.0 the first number stays at 0:
+
+| Bump | When | For example |
+|---|---|---|
+| middle (0.**5**.0) | something big is new, or something users must know or do | a new PHP version; dropping one that reached end of life; a different default version; a change to `.env` or to how it installs |
+| last (0.5.**1**) | fixes and improvements that ask nothing of anyone | bug fixes; a small new command or flag; docs; a preview's pinned extension replaced by its stable release |
+
+PHP ships one version a year, in November, so that alone moves the middle
+number about once a year. A preview leaving preview (its `pie/` file deleted)
+is a last-number bump, called out in the notes. After 1.0, the first number
+moves only when updating requires changing something.
 
 The notes group themselves by label (`.github/release.yml`): `enhancement`,
 `bug`, `documentation` — the same labels the repo ships with. One label per

@@ -199,6 +199,11 @@ cmd_restart() { need_env; compose_up --force-recreate "$@"; }
 
 cmd_status() {
     need_env
+    case "${1:-}" in
+        --json) status_json; return ;;
+        "") ;;
+        *) err "usage: forge status [--json]"; exit 1 ;;
+    esac
     echo -e "${BLUE}PHP DevForge${NC} $(forge_version)"
     echo "  domain:   *.$(sed -ne 's/^DEV_DOMAIN=//p' .env)"
     echo "  php:      $(installed_versions | pretty | commas)  (default $(current_version | pretty))"
@@ -1318,7 +1323,7 @@ cmd_tunnel() {
                 [ "$was_on" = 1 ] && docker compose restart cloudflared >/dev/null
                 tunnel_status ;;
         off)    cmd_profile off tunnel ;;
-        status) tunnel_status ;;
+        status) if [ "${2:-}" = --json ]; then tunnel_status_json; else tunnel_status; fi ;;
         -h|--help)
                 echo "  forge tunnel [folder] [--php <v>]      a throwaway public URL, no account needed"
                 echo "                                         (no folder: uses where you are standing)"
@@ -1382,6 +1387,216 @@ cmd_dns() {
     esac
 }
 
+# ── Machine-readable output ─────────────────────────────────────────────────
+#
+# For the commands an agent or a script asks before deciding something:
+# `status --json`, `url --json`, `tunnel status --json`. Not for the ones that
+# do something -- their output is another program's, or a person's to read.
+# The keys are a contract (DOCS.md, "JSON output"): add, do not rename.
+# Written by hand rather than through jq, which the host may not have.
+
+json_str() {
+    local s="$1"
+    s="${s//\\/\\\\}"; s="${s//\"/\\\"}"
+    s="${s//$'\t'/\\t}"; s="${s//$'\n'/\\n}"; s="${s//$'\r'/\\r}"
+    printf '"%s"' "$s"
+}
+
+# stdin lines -> a JSON array of strings
+json_list() {
+    local line first=1
+    printf '['
+    while IFS= read -r line; do
+        [ -n "$line" ] || continue
+        [ "$first" = 1 ] || printf ','
+        json_str "$line"; first=0
+    done
+    printf ']'
+}
+
+json_bool() { if "$@"; then printf true; else printf false; fi; }
+
+# One object per database or mail service that is on: where the code reaches
+# it (host/port, inside the network) and where a desktop client does
+# (host_port, on 127.0.0.1). The ports follow the compose files: 54NN for
+# PostgreSQL NN, 33NN for MariaDB NN.
+status_services_json() {
+    local p first=1 user pass nn
+    user="$(sed -ne 's/^USER_DEV=//p' .env)"; pass="$(sed -ne 's/^PASSWD_DEV=//p' .env)"
+    printf '['
+    while IFS= read -r p; do
+        case "$p" in
+            pg[0-9]*)
+                nn="${p#pg}"
+                [ "$first" = 1 ] || printf ','; first=0
+                printf '{"profile":%s,"kind":"postgres","version":%s,"host":%s,"port":5432,"host_port":%s,"user":%s,"password":%s}' \
+                    "$(json_str "$p")" "$(json_str "$nn")" "$(json_str "postgres${nn}dev")" "$((5400 + 10#$nn))" \
+                    "$(json_str "$user")" "$(json_str "$pass")" ;;
+            mariadb[0-9]*)
+                nn="${p#mariadb}"
+                [ "$first" = 1 ] || printf ','; first=0
+                printf '{"profile":%s,"kind":"mariadb","version":%s,"host":%s,"port":3306,"host_port":%s,"user":%s,"password":%s,"database":%s}' \
+                    "$(json_str "$p")" "$(json_str "$nn")" "$(json_str "${p}dev")" "$((3300 + 10#$nn))" \
+                    "$(json_str "$user")" "$(json_str "$pass")" "$(json_str "$user")" ;;
+            mail)
+                [ "$first" = 1 ] || printf ','; first=0
+                printf '{"profile":"mail","kind":"smtp","host":"mailpit","port":1025,"web":%s}' \
+                    "$(json_str "https://mail.$(dev_domain)")" ;;
+        esac
+    done <<<"$(enabled_profiles)"
+    printf ']'
+}
+
+status_json() {
+    local def containers
+    def="$(current_version)"
+    # Service and state only: the rest of `ps` is for people. Nothing (an
+    # empty list) when Docker is not answering, rather than an error.
+    containers="$(docker compose ps --format '{{.Service}}	{{.State}}' 2>/dev/null || true)"
+    printf '{'
+    printf '"forge_version":%s,' "$(json_str "$(forge_version_number)")"
+    printf '"forge_dir":%s,' "$(json_str "$FORGE_DIR")"
+    printf '"domain":%s,' "$(json_str "$(dev_domain)")"
+    printf '"projects_dir":%s,' "$(json_str "$(projects_dir)")"
+    printf '"php":{"default":%s,"installed":%s},' \
+        "$(json_str "$(pretty <<<"$def")")" "$(installed_versions | pretty | json_list)"
+    printf '"web_server":%s,' "$(json_str "$(if is_on nginx; then echo nginx; else echo apache; fi)")"
+    printf '"images":%s,' "$(json_str "$(sed -ne 's/^IMAGE_MODE=//p' .env | grep . || echo missing)")"
+    printf '"profiles":%s,' "$(enabled_profiles | json_list)"
+    printf '"services":%s,' "$(status_services_json)"
+    printf '"tunnel":{"on":%s},' "$(json_bool is_on tunnel)"
+    printf '"containers":['
+    local first=1 svc state
+    while IFS=$'\t' read -r svc state; do
+        [ -n "$svc" ] || continue
+        [ "$first" = 1 ] || printf ','; first=0
+        printf '{"service":%s,"state":%s}' "$(json_str "$svc")" "$(json_str "$state")"
+    done <<<"$containers"
+    printf ']}\n'
+}
+
+# ── forge url ──
+#
+# Where a project is served, without publishing anything. The answer the
+# resolver would give for the folder: a sites/ link pointing at it if there is
+# one, otherwise the path spelt as a host, right to left and joined with "--"
+# (projects/shop/public -> public--shop--projects). A framework root with
+# public/ inside answers for public/, where its index.php is.
+# Fields are split on \x1f, not a tab: read treats a tab as whitespace and
+# folds an empty first field away, which shifted the problem into the docroot.
+url_for() { # abs dir -> "host<US>docroot<US>problem"
+    local abs="$1" root link name="" rel seg host="" problem=""
+    root="$(cd "$(projects_dir)" 2>/dev/null && pwd -P)" || return 1
+    abs="$(cd "$abs" && pwd -P)"
+
+    if [ ! -f "$abs/index.php" ] && [ -f "$abs/public/index.php" ]; then
+        abs="$abs/public"
+    fi
+
+    for link in "$root"/sites/*; do
+        [ -L "$link" ] || continue
+        if [ "$(cd "$link" 2>/dev/null && pwd -P)" = "$abs" ]; then
+            name="$(basename "$link")"; break
+        fi
+    done
+
+    if [ -n "$name" ]; then
+        host="$name"
+        [ "$name" = "$(tr '[:upper:]' '[:lower:]' <<<"$name")" ] \
+            || problem="the sites/ link has capitals; browsers send the host in lowercase"
+    else
+        case "$abs" in
+            "$root") problem="this is the projects folder itself, not a project" ;;
+            "$root"/*)
+                rel="${abs#"$root"/}"
+                local -a parts=(); IFS=/ read -r -a parts <<<"$rel"
+                local i
+                for (( i=${#parts[@]}-1; i>=0; i-- )); do
+                    seg="${parts[$i]}"
+                    if [[ ! "$seg" =~ ^[A-Za-z0-9-]+$ ]] || [[ "$seg" == *--* ]]; then
+                        problem="'$seg' cannot be part of a host name; publish it with: forge link"
+                    elif [ "$seg" != "$(tr '[:upper:]' '[:lower:]' <<<"$seg")" ]; then
+                        problem="'$seg' has capitals, which a browser never sends; publish it with: forge link"
+                    fi
+                    host="${host:+$host--}$(tr '[:upper:]' '[:lower:]' <<<"$seg")"
+                done ;;
+            *) problem="outside $(projects_dir), so the containers cannot see it" ;;
+        esac
+    fi
+    printf '%s\x1f%s\x1f%s\n' "$host" "$abs" "$problem"
+}
+
+cmd_url() {
+    need_env
+    local json=0 arg="" abs host docroot problem domain def v
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --json) json=1 ;;
+            *) arg="$1" ;;
+        esac
+        shift
+    done
+    abs="$(cd "$INVOCATION_DIR" && cd "${arg:-.}" 2>/dev/null && pwd)" \
+        || { err "No such folder: ${arg:-.}"; exit 1; }
+    IFS=$'\x1f' read -r host docroot problem <<<"$(url_for "$abs")"
+    domain="$(dev_domain)"; def="$(current_version)"
+
+    if [ "$json" = 1 ]; then
+        printf '{"url":%s,"docroot":%s,"php":%s,"reachable":%s,"problem":%s,"by_version":{' \
+            "$( [ -n "$host" ] && [ -z "$problem" ] && json_str "https://${host}.${domain}" || printf null)" \
+            "$(json_str "$docroot")" "$(json_str "$(pretty <<<"$def")")" \
+            "$( [ -z "$problem" ] && echo true || echo false)" \
+            "$( [ -n "$problem" ] && json_str "$problem" || printf null)"
+        local first=1
+        if [ -n "$host" ] && [ -z "$problem" ]; then
+            while IFS= read -r v; do
+                [ -n "$v" ] || continue
+                [ "$first" = 1 ] || printf ','; first=0
+                printf '%s:%s' "$(json_str "$(pretty <<<"$v")")" "$(json_str "https://${host}--p${v}.${domain}")"
+            done <<<"$(installed_versions)"
+        fi
+        printf '}}\n'
+        [ -z "$problem" ] || exit 1
+        return 0
+    fi
+
+    if [ -n "$problem" ]; then
+        err "$docroot has no URL: $problem"
+        exit 1
+    fi
+    echo "https://${host}.${domain}"
+    while IFS= read -r v; do
+        [ -n "$v" ] && [ "$v" != "$def" ] || continue
+        echo "https://${host}--p${v}.${domain}   (PHP $(pretty <<<"$v"))"
+    done <<<"$(installed_versions)"
+}
+
+tunnel_status_json() {
+    local name hostname first=1 dir entry host keep=""
+    printf '{"on":%s,"logged_in":%s,"domains":%s,"sites":[' \
+        "$(json_bool is_on tunnel)" "$(json_bool test -f "${CLOUDFLARED_HOME}/cert.pem")" \
+        "$(tunnel_zones | json_list)"
+    if [ -f "$TUNNEL_SITES" ]; then
+        while IFS=$'\t' read -r name hostname; do
+            [ -n "${name:-}" ] || continue
+            [ "$first" = 1 ] || printf ','; first=0
+            printf '{"name":%s,"url":%s,"php":%s}' "$(json_str "$name")" "$(json_str "https://$hostname")" \
+                "$( [ -f "$(tunnel_dir)/${hostname}.php" ] && json_str "$(pretty <<<"$(cat "$(tunnel_dir)/${hostname}.php")")" || printf null)"
+        done < "$TUNNEL_SITES"
+        keep="$(awk -F'\t' '{print $2}' "$TUNNEL_SITES")"
+    fi
+    printf '],"quick":['
+    first=1; dir="$(tunnel_dir)"
+    for entry in "$dir"/*; do
+        [ -L "$entry" ] || continue
+        host="$(basename "$entry")"
+        grep -qxF "$host" <<<"$keep" && continue
+        [ "$first" = 1 ] || printf ','; first=0
+        printf '{"url":%s,"target":%s}' "$(json_str "https://$host")" "$(json_str "$(readlink "$entry" | sed 's|^\.\./||')")"
+    done
+    printf ']}\n'
+}
+
 cmd_help() {
     cat <<EOF
 PHP DevForge $(forge_version)
@@ -1397,7 +1612,7 @@ PHP DevForge $(forge_version)
   forge start [service...]     start the environment
   forge stop  [service...]     stop it
   forge restart [service...]   recreate the containers
-  forge status                 what is running, and how it is configured
+  forge status [--json]        what is running, and how it is configured
 
   forge php list               the PHP versions, and which are installed
   forge php on|off <version>   install a version, or stop serving it
@@ -1406,10 +1621,11 @@ PHP DevForge $(forge_version)
   forge shell [version]        open a shell in a PHP container
   forge logs  [version|service] follow the logs; everything if you name nothing
 
+  forge url [folder] [--json]  the URL a project answers at (here, by default)
   forge link <folder> [name]   publish a project: symlinks it under sites/
   forge tunnel [folder] [--php <v>]  a public URL, to try on a real phone
   forge tunnel login|add|rm    the same over your own Cloudflare domain
-  forge tunnel on|off|status   that one, in the background
+  forge tunnel on|off|status   that one, in the background (status --json too)
 
   forge profile list [filter]  every optional service, what it starts, what is on
   forge profile on|off <name>  turn one on or off
@@ -1443,7 +1659,8 @@ case "${1:-help}" in
     start)   shift; cmd_start "$@" ;;
     stop)    shift; cmd_stop "$@" ;;
     restart) shift; cmd_restart "$@" ;;
-    status)  shift; cmd_status ;;
+    status)  shift; cmd_status "$@" ;;
+    url)     shift; cmd_url "$@" ;;
     php)     shift; cmd_php "$@" ;;
     use)     shift; cmd_use "$@" ;;
     run)     shift; cmd_run "$@" ;;

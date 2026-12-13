@@ -666,6 +666,36 @@ jobs:
             https://my-app--sites.phpforge.dev/ | tee /tmp/app.txt
           grep -q "my-app on PHP 8.4" /tmp/app.txt
 
+      # The JSON is a contract for agents: it has to parse, and say what is
+      # true of this machine.
+      - name: forge answers in JSON where it is asked
+        run: |
+          ./bin/forge status --json > /tmp/status.json
+          python3 - /tmp/status.json <<'PY'
+          import json, sys
+          d = json.load(open(sys.argv[1]))
+          assert d["domain"] == "phpforge.dev", d["domain"]
+          assert d["php"]["default"] in d["php"]["installed"], d["php"]
+          assert any(c["service"] == "apachedev" and c["state"] == "running" for c in d["containers"]), d["containers"]
+          print("status ok:", d["php"], [s["host"] for s in d["services"]])
+          PY
+          DIR="$(grep '^PROJECTS_DIR=' .env | cut -d= -f2-)"
+          (cd "$DIR/projects/my-app" && "$GITHUB_WORKSPACE/bin/forge" url --json) > /tmp/url.json
+          python3 - /tmp/url.json <<'PY'
+          import json, sys
+          d = json.load(open(sys.argv[1]))
+          assert d["url"] == "https://my-app.phpforge.dev", d
+          assert d["docroot"].endswith("/projects/my-app/public"), d
+          assert d["reachable"] is True and d["problem"] is None, d
+          PY
+          url="$(cd "$DIR/projects/my-app" && "$GITHUB_WORKSPACE/bin/forge" url | head -1)"
+          curl -fsS --resolve "${url#https://}:443:127.0.0.1" "$url/" | grep -q "my-app on PHP"
+          # The projects folder itself has no URL, and says so with exit 1.
+          if (cd "$DIR" && "$GITHUB_WORKSPACE/bin/forge" url --json) > /tmp/root.json; then
+            echo "the projects folder got a URL"; exit 1; fi
+          python3 -c 'import json,sys; d=json.load(open("/tmp/root.json")); assert d["url"] is None and d["problem"], d'
+          ./bin/forge tunnel status --json | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["on"] is False and d["sites"] == [], d'
+
       - name: the URL suffix selects the PHP version
         run: |
           for v in 83 84 85; do

@@ -138,6 +138,7 @@ forge stop
 forge restart
 forge status                 # what is running, and how it is configured
 
+forge url                    # the URL the project you are in answers at
 forge link ~/code/app/public # publish a project at app.<domain>
 forge tunnel                 # and a public URL, to reach it from outside this machine
 
@@ -718,6 +719,25 @@ whenever `.env` changes what it describes (`forge db on|off`, `forge profile`,
 agents that already have the skill. `forge update` never hooks up a new one,
 and an agent you turned off stays off; for one installed later, run
 `forge skill on <name>`.
+
+### JSON output
+
+For agents and scripts, the commands you query to decide something also answer
+in JSON. The keys are stable: new ones may appear, existing ones are not renamed.
+
+```bash
+forge status --json          # domain, PHP versions, databases with host/port and
+                             # credentials, what is running, tunnel on or off
+forge url [folder] --json    # url, docroot, php, by_version; reachable/problem
+                             # when the folder cannot have one (exit 1)
+forge tunnel status --json   # public URLs per project, logged-in domains
+```
+
+`forge url` answers for the folder you are in, or the one you name, without
+publishing anything: a `sites/` link that points there if there is one, the full
+path spelt as a host otherwise. Given a framework root, it answers for its
+`public/`. A folder name a browser cannot ask for — capitals, dots — is reported
+as a problem, with `forge link` as the way out.
 
 ## 🛠️ Supported PHP Extensions and Tools
 

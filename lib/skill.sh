@@ -78,8 +78,10 @@ from nvm and are missing otherwise).
     forge run -C projects/my-app php artisan migrate
     forge shell                                # interactive
     forge status                               # domain, versions, what runs
+    forge url                                  # this project's URL
     forge logs                                 # where PHP errors go
 
+For values rather than prose: \`forge status --json\`, \`forge url --json\`.
 Code is live: never restart after editing PHP or JS.
 $(_skill_services)
 

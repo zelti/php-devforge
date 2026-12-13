@@ -354,7 +354,7 @@ este comando.
 Necesita un dominio que ya esté en tu cuenta de Cloudflare.
 
 ```bash
-forge tunnel login                                  # el navegador, una vez
+forge tunnel login tudominio.com                    # el navegador, una vez por dominio
 forge tunnel add mi-app mi-app.tunel.tudominio.com  # crea el registro DNS
 forge tunnel on                                     # en segundo plano, aguanta un reinicio
 forge tunnel status
@@ -367,6 +367,17 @@ forma de lo que ya esté mapeado. Se pueden publicar varios proyectos a la vez, 
 
 `forge tunnel off` para el túnel y deja los registros DNS donde estaban; quien
 despublica uno es `rm`.
+
+**Más de un dominio.** Un login de Cloudflare sirve para un solo dominio: el que
+eliges en el navegador. Haz login una vez por cada dominio en que publiques
+(`forge tunnel login otrodominio.com`), y `add` usa el login del dominio al que
+pertenece el nombre. Si un nombre no cae en ninguno, `add` lo mapea igual pero no
+crea el registro DNS, y muestra el CNAME para crearlo a mano. Antes dejaba que
+Cloudflare le pegara el dominio equivocado (`app.otro.com.tudominio.com`) y
+decía que todo estaba bien. Un login de antes de esta versión sigue sirviendo
+para su dominio; `forge tunnel login esedominio.com` le pone nombre, y desde ahí
+los nombres fuera de todo dominio conocido se rechazan de entrada. `rm` sigue
+dejando el registro DNS: cloudflared no tiene un comando para borrarlo.
 
 ### 🔎 Por qué tu app no necesita ningún cambio
 

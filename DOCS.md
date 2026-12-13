@@ -340,7 +340,7 @@ this command manages.
 Needs a domain already in your Cloudflare account.
 
 ```bash
-forge tunnel login                                    # a browser, once
+forge tunnel login yourdomain.com                     # a browser, once per domain
 forge tunnel add my-app my-app.tunnel.yourdomain.com  # creates the DNS record
 forge tunnel on                                       # background, survives a restart
 forge tunnel status
@@ -353,6 +353,17 @@ once, and `forge tunnel on` serves all of them over a single connection.
 
 `forge tunnel off` stops the tunnel and leaves the DNS records alone; `rm` is what
 unpublishes one.
+
+**More than one domain.** A Cloudflare login is good for one domain only — the
+one you pick in the browser. Log in once per domain you publish under
+(`forge tunnel login otherdomain.com`), and `add` uses the login whose domain the
+hostname falls under. Should a hostname match none of them, `add` still maps it
+but creates no DNS record, and prints the CNAME to create by hand. It used to
+let Cloudflare append the wrong domain instead (`app.other.com.yourdomain.com`)
+and report success. A login from before this release keeps working for its own
+domain; `forge tunnel login thatdomain.com` gives it a name, after which
+hostnames outside every known domain are refused up front. `rm` still leaves
+the DNS record in place — cloudflared has no command to delete one.
 
 ### 🔎 Why your app needs no changes for this
 

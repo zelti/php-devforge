@@ -784,8 +784,189 @@ tunnel_cf() {
 need_login() {
     [ -f "${CLOUDFLARED_HOME}/cert.pem" ] && return 0
     err "Not logged in to Cloudflare."
-    echo "  Run:  forge tunnel login" >&2
+    echo "  Run:  forge tunnel login <yourdomain.com>" >&2
     exit 1
+}
+
+# ── One login per Cloudflare zone ──
+#
+# The certificate `cloudflared tunnel login` writes is good for ONE zone, the
+# one picked in the browser. Asked to route a hostname outside it, `route dns`
+# does not fail: it appends the cert's zone and creates the wrong record --
+# test.other.com became test.other.com.yourdomain.com, and forge printed OK.
+#
+# So each zone gets its own cert, cert-<zone>.pem, and `add` picks the one the
+# hostname falls under. cert.pem stays where cloudflared expects it, as the
+# first login's copy: tunnel create/list/token are account-wide and any zone's
+# cert does for them, and a setup from before this keeps working untouched.
+
+# The zone ID inside a cert. The PEM body is base64 JSON with zoneID,
+# accountID and an API token; only the ID is read, nothing leaves the machine.
+# It tells two certs for the same zone apart without asking Cloudflare.
+cert_zone_id() {
+    [ -f "$1" ] || return 0
+    sed -n '/BEGIN ARGO TUNNEL TOKEN/,/END ARGO TUNNEL TOKEN/{/-----/d;p;}' "$1" \
+        | tr -d '\n\r' | base64 -d 2>/dev/null \
+        | grep -oE '"zoneID" *: *"[^"]*"' | sed -E 's/.*"([^"]*)"$/\1/' || true
+}
+
+# Zones with a cert of their own, longest first so the most specific wins.
+tunnel_zones() {
+    local f z
+    for f in "${CLOUDFLARED_HOME}"/cert-*.pem; do
+        [ -f "$f" ] || continue
+        z="$(basename "$f" .pem)"; printf '%s\n' "${z#cert-}"
+    done | awk '{ print length, $0 }' | sort -rn | cut -d' ' -f2-
+}
+
+# The zone a hostname belongs to, among those logged in. Empty if none.
+tunnel_zone_for() {
+    local host="$1" z
+    while IFS= read -r z; do
+        [ -n "$z" ] || continue
+        case "$host" in "$z"|*."$z") printf '%s\n' "$z"; return 0 ;; esac
+    done <<EOF
+$(tunnel_zones)
+EOF
+    return 0
+}
+
+# True when cert.pem is a copy of one of the named certs, i.e. its zone is
+# known. Only a cert.pem from before per-zone logins is unknown -- and only
+# then is it worth trying route dns with it and checking what came out.
+default_cert_known() {
+    local id f; id="$(cert_zone_id "${CLOUDFLARED_HOME}/cert.pem")"
+    [ -n "$id" ] || return 1
+    for f in "${CLOUDFLARED_HOME}"/cert-*.pem; do
+        [ -f "$f" ] && [ "$(cert_zone_id "$f")" = "$id" ] && return 0
+    done
+    return 1
+}
+
+tunnel_login() {
+    local zone="${1:-}" stash="${CLOUDFLARED_HOME}/cert.pem.forge-login" id f other
+    zone="$(printf '%s' "$zone" | tr '[:upper:]' '[:lower:]')"
+
+    if [ -z "$zone" ]; then
+        if [ -f "${CLOUDFLARED_HOME}/cert.pem" ]; then
+            err "Already logged in. Each Cloudflare domain needs its own login:"
+            echo "  forge tunnel login <domain.com>" >&2
+            exit 1
+        fi
+        warn "No domain given: forge cannot tell which hostnames this login is for."
+        echo "  Better:  forge tunnel login <domain.com>"
+        info "A browser window will ask you to pick the domain to authorise"
+        tunnel_cf tunnel login
+        return
+    fi
+    [[ "$zone" =~ ^[a-z0-9-]+(\.[a-z0-9-]+)+$ ]] || { err "Not a domain: $zone"; exit 1; }
+
+    mkdir -p "$CLOUDFLARED_HOME"
+    # cloudflared refuses to log in over an existing cert.pem, so the current
+    # one steps aside while it runs and comes back whatever happens.
+    [ -f "${CLOUDFLARED_HOME}/cert.pem" ] && mv "${CLOUDFLARED_HOME}/cert.pem" "$stash"
+    restore_default_cert() {
+        if [ -f "$stash" ]; then
+            rm -f "${CLOUDFLARED_HOME}/cert.pem"
+            mv "$stash" "${CLOUDFLARED_HOME}/cert.pem"
+        fi
+    }
+    trap restore_default_cert EXIT
+
+    info "A browser window will ask you to pick a domain: choose ${zone}"
+    tunnel_cf tunnel login
+    [ -f "${CLOUDFLARED_HOME}/cert.pem" ] || { err "The login did not finish."; exit 1; }
+
+    # Picking a different domain in the browser than the one typed here is
+    # the easy mistake. Two certs with the same zone ID give it away.
+    id="$(cert_zone_id "${CLOUDFLARED_HOME}/cert.pem")"
+    for f in "${CLOUDFLARED_HOME}"/cert-*.pem; do
+        [ -f "$f" ] || continue
+        other="$(basename "$f" .pem)"; other="${other#cert-}"
+        [ "$other" = "$zone" ] && continue
+        if [ -n "$id" ] && [ "$(cert_zone_id "$f")" = "$id" ]; then
+            rm -f "${CLOUDFLARED_HOME}/cert.pem"
+            err "That login was for ${other}, not ${zone}."
+            echo "  Run it again and pick ${zone} in the browser." >&2
+            exit 1
+        fi
+    done
+
+    # Same zone as a cert.pem from before per-domain logins: either that one
+    # was ${zone} all along, and now it has a name, or the browser pick was
+    # wrong. Only the person can tell, so they are told.
+    if [ -n "$id" ] && [ -f "$stash" ] && [ "$(cert_zone_id "$stash")" = "$id" ]; then
+        warn "This is the same domain as your earlier login."
+        echo "  Fine if that one was ${zone}. If you picked another domain in the"
+        echo "  browser, run forge tunnel login ${zone} again and pick ${zone}."
+    fi
+
+    mv "${CLOUDFLARED_HOME}/cert.pem" "${CLOUDFLARED_HOME}/cert-${zone}.pem"
+    # The first login also becomes the default cert.pem.
+    [ -f "$stash" ] || cp "${CLOUDFLARED_HOME}/cert-${zone}.pem" "${CLOUDFLARED_HOME}/cert.pem"
+    restore_default_cert
+    trap - EXIT
+    info "Logged in for ${zone}"
+}
+
+# Creates the CNAME for $1 and checks it came out with that exact name.
+# cloudflared only says what it did in its log, so the log is what is read:
+# "Added CNAME <name> ..." or "<name> is already configured to route ...".
+# Returns 1, having explained, when the record is not there as asked.
+tunnel_route_dns() {
+    local host="$1" zone cert="" out got uuid
+    uuid="$(tunnel_uuid)"
+    zone="$(tunnel_zone_for "$host")"
+
+    if [ -n "$zone" ]; then
+        cert="/home/nonroot/.cloudflared/cert-${zone}.pem"
+    elif default_cert_known; then
+        # Every login is accounted for and none covers this host: route dns
+        # would only build the wrong name, so it is not called at all.
+        err "Not creating the DNS record for ${host}."
+        tunnel_dns_by_hand "$host" "$uuid" ""
+        return 1
+    fi
+    # Otherwise cert.pem is a login from before per-domain ones, its domain
+    # unknown: tried as before, and the name that comes back is checked.
+
+    info "Pointing ${host} at this machine"
+    if ! out="$(tunnel_cf tunnel ${cert:+--origincert "$cert"} route dns "$TUNNEL_NAME" "$host" 2>&1)"; then
+        printf '%s\n' "$out" >&2
+        err "Cloudflare did not create the DNS record for ${host}."
+        return 1
+    fi
+
+    got="$(printf '%s\n' "$out" | sed -nE 's/.*Added CNAME ([^ ]+) which will route.*/\1/p; s/.* ([^ ]+) is already configured to route.*/\1/p' | head -1)"
+    if [ "$got" = "$host" ]; then
+        info "DNS: ${host} -> tunnel"
+        return 0
+    fi
+    printf '%s\n' "$out" >&2
+    if [ -n "$got" ]; then
+        err "Cloudflare created ${got}, not ${host}: the login used is for another domain."
+        echo "  Delete ${got} in the Cloudflare dashboard; it points nowhere useful." >&2
+    else
+        err "Could not confirm the DNS record for ${host}."
+    fi
+    tunnel_dns_by_hand "$host" "$uuid" "$zone"
+    return 1
+}
+
+tunnel_dns_by_hand() {
+    local host="$1" uuid="$2" zone="$3"
+    echo "" >&2
+    if [ -n "$zone" ]; then
+        echo "  The saved login for ${zone} looks wrong. Log in again, picking ${zone}:" >&2
+        echo "    forge tunnel login ${zone}" >&2
+    else
+        echo "  ${host} is not under any domain you logged in to$( z="$(tunnel_zones | tr '\n' ' ')"; [ -n "$z" ] && printf ' (%s)' "${z% }")." >&2
+        echo "  Log in to its domain, then add it again:" >&2
+        echo "    forge tunnel login <its-domain>" >&2
+    fi
+    echo "  Or create the record by hand in Cloudflare:" >&2
+    echo "    CNAME  ${host}  ->  ${uuid:-<tunnel-id>}.cfargotunnel.com   (proxied)" >&2
+    echo "" >&2
 }
 
 # Columns are ID, NAME, CREATED, CONNECTIONS.
@@ -989,8 +1170,10 @@ tunnel_add() {
 
     tunnel_ensure
 
-    info "Pointing ${host} at this machine"
-    tunnel_cf tunnel route dns "$TUNNEL_NAME" "$host"
+    # The mapping below is written either way: the tunnel side is right, and
+    # once the record exists -- by hand, or after a login -- it just works.
+    local dns_ok=1
+    tunnel_route_dns "$host" || dns_ok=0
 
     mkdir -p "$(tunnel_dir)"
     if [ -n "$old_host" ] && [ "$old_host" != "$host" ]; then
@@ -1023,6 +1206,10 @@ tunnel_add() {
     else
         echo "  Start it:  forge tunnel on"
     fi
+    if [ "$dns_ok" = 0 ]; then
+        warn "${host} is mapped, but its DNS record is not in place yet (see above)."
+        exit 1
+    fi
 }
 
 tunnel_rm() {
@@ -1048,7 +1235,7 @@ tunnel_rm() {
     fi
     # The DNS record is left alone on purpose: deleting it is not this command's
     # to guess at, and a stale CNAME to a tunnel simply stops resolving.
-    warn "Its DNS record still exists. Remove it in the Cloudflare dashboard if you want it gone."
+    warn "Its DNS record (${hostname}) still exists. Remove it in the Cloudflare dashboard if you want it gone."
 }
 
 tunnel_status() {
@@ -1087,19 +1274,27 @@ tunnel_status() {
 
     echo ""
     if is_on tunnel; then echo "  tunnel: ON"; else echo "  tunnel: off"; fi
-    [ -f "${CLOUDFLARED_HOME}/cert.pem" ] || echo "  not logged in        (forge tunnel login)"
+    if [ -f "${CLOUDFLARED_HOME}/cert.pem" ]; then
+        local zones; zones="$(tunnel_zones | tr '\n' ' ')"
+        if [ -n "$zones" ]; then
+            echo "  logged in for: ${zones% }"
+        else
+            echo "  logged in (domain unknown: forge tunnel login <domain> to name it)"
+        fi
+    else
+        echo "  not logged in        (forge tunnel login <domain>)"
+    fi
 }
 
 cmd_tunnel() {
     need_env
     case "${1:-}" in
-        login)  info "A browser window will ask you to pick the domain to authorise"
-                tunnel_cf tunnel login ;;
+        login)  shift; tunnel_login "$@" ;;
         add)    shift; tunnel_add "$@" ;;
         rm)     shift; tunnel_rm "$@" ;;
         on)     [ -f "$TUNNEL_CONFIG" ] || {
                     err "Nothing is mapped yet."
-                    echo "  forge tunnel login && forge tunnel add <folder> <hostname>" >&2
+                    echo "  forge tunnel login <domain> && forge tunnel add <folder> <hostname>" >&2
                     exit 1; }
                 need_login
                 # If it was already on, `compose_up` below is a no-op -- the
@@ -1119,7 +1314,8 @@ cmd_tunnel() {
                 echo "  forge tunnel [folder] --allowed-mail <addr>"
                 echo "                                         only that email (or *@domain) gets in,"
                 echo "                                         repeat the flag for more than one"
-                echo "  forge tunnel login                     hand over your Cloudflare credentials"
+                echo "  forge tunnel login <domain>            hand over your Cloudflare credentials,"
+                echo "                                         once per domain you publish under"
                 echo "  forge tunnel add <folder> [host] [--php <v>]"
                 echo "                                         publish at a hostname that stays"
                 echo "  forge tunnel rm <name>                  stop publishing it"

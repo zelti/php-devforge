@@ -537,6 +537,16 @@ if [ "$SKIP_SKILL" -eq 1 ]; then
 elif [ -z "$SKILL_TARGETS" ]; then
     info "No AI agent found here. The file is there if you want it:"
     echo "      $(skill_path)"
+elif [ -n "$(skill_names on)" ]; then
+    # A re-run -- forge update is one. Whoever already chose keeps their
+    # choice: refreshing the agents that have the skill, and only those. This
+    # used to hook up every agent found, undoing a `forge skill off` on each
+    # update and handing the skill to agents nobody had asked for.
+    skill_refresh
+    info "Up to date for: $(skill_names on | commas)"
+    if [ -n "$(skill_names off)" ]; then
+        echo "      Not hooked up: $(skill_names off | commas)  (forge skill on <name>)"
+    fi
 elif confirm "Teach $(cut -f1 <<<"$SKILL_TARGETS" | commas) how to use PHP DevForge?"; then
     skill_on || true
 else

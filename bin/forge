@@ -503,6 +503,8 @@ write_profiles() {
     else
         printf '\nCOMPOSE_PROFILES=%s\n' "$joined" >> .env
     fi
+    # The agents' summary names the databases that are on, so it follows.
+    skill_refresh
 }
 
 cmd_profile() {

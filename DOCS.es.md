@@ -721,6 +721,15 @@ sesión, así que lleva un resumen y la ruta al archivo completo. Va entre
 lugar en vez de agregarse otra vez, y `forge skill off` saca el bloque y la línea
 en blanco de antes, dejando el resto del archivo intacto.
 
+**Agentes al día.** Un symlink lee el archivo del propio repo, así que basta con
+`forge update`; una sesión ya abierta puede seguir con la versión que leyó al
+empezar. Un bloque es una copia, así que forge lo reescribe por ti: en
+`forge update`, y cada vez que `.env` cambia algo de lo que describe
+(`forge db on|off`, `forge profile`, `forge use`) -- nombra las bases que de
+verdad están encendidas. Eso solo toca a los agentes que ya tienen la skill.
+`forge update` nunca engancha uno nuevo, y uno que apagaste sigue apagado; para
+uno que instalaste después, `forge skill on <nombre>`.
+
 ## 🛠️ Extensiones y herramientas
 
 **Extensiones de PHP:** GD, Intl, Zip, MySQLi, PDO MySQL, PDO PostgreSQL, SOAP, XSL, BC Math,

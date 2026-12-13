@@ -710,6 +710,15 @@ between `<!-- php-devforge:start -->` and `<!-- php-devforge:end -->`, is
 rewritten in place rather than appended, and `forge skill off` takes out the
 block and the blank line before it, leaving the rest of the file untouched.
 
+**Keeping agents current.** A symlink reads the repo's own file, so `forge update`
+is all it takes; a session already open may keep the version it read when it
+started. A block is a copy, so forge rewrites it for you: on `forge update`, and
+whenever `.env` changes what it describes (`forge db on|off`, `forge profile`,
+`forge use`) -- it names the databases that are actually on. That only touches
+agents that already have the skill. `forge update` never hooks up a new one,
+and an agent you turned off stays off; for one installed later, run
+`forge skill on <name>`.
+
 ## 🛠️ Supported PHP Extensions and Tools
 
 **PHP extensions:** GD, Intl, Zip, MySQLi, PDO MySQL, PDO PostgreSQL, SOAP, XSL, BC Math,

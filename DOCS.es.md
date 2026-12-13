@@ -139,6 +139,7 @@ forge stop
 forge restart
 forge status                 # qué corre y cómo está configurado
 
+forge url                    # la URL del proyecto en el que estás
 forge link ~/code/app/public # publicar un proyecto en app.<dominio>
 forge tunnel                 # y una URL pública, para llegar desde fuera de tu máquina
 
@@ -729,6 +730,26 @@ empezar. Un bloque es una copia, así que forge lo reescribe por ti: en
 verdad están encendidas. Eso solo toca a los agentes que ya tienen la skill.
 `forge update` nunca engancha uno nuevo, y uno que apagaste sigue apagado; para
 uno que instalaste después, `forge skill on <nombre>`.
+
+### Salida JSON
+
+Para agentes y scripts, los comandos que se consultan para decidir algo también
+responden en JSON. Las claves son estables: pueden aparecer nuevas, las que hay no
+cambian de nombre.
+
+```bash
+forge status --json          # dominio, versiones de PHP, bases con host/puerto y
+                             # credenciales, qué corre, túnel encendido o no
+forge url [carpeta] --json   # url, docroot, php, by_version; reachable/problem
+                             # cuando la carpeta no puede tener una (sale con 1)
+forge tunnel status --json   # URL públicas por proyecto, dominios con login
+```
+
+`forge url` responde por la carpeta en la que estás, o la que nombres, sin
+publicar nada: un link de `sites/` que apunte ahí si lo hay, y si no la ruta
+completa escrita como host. Si le das la raíz de un framework, responde por su
+`public/`. Un nombre de carpeta que el navegador no puede pedir — mayúsculas,
+puntos — sale como problema, con `forge link` como salida.
 
 ## 🛠️ Extensiones y herramientas
 

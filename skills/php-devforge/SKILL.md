@@ -24,7 +24,14 @@ Any of these means yes:
 
 ```bash
 forge status                  # prints the domain, the PHP versions and what runs
+forge url                     # the URL of the project you are standing in
 ```
+
+When you need values rather than a summary, ask for JSON instead of parsing the
+text: `forge status --json` (domain, PHP versions, every database that is on
+with its host, port and credentials, mail, running containers), `forge url
+--json` (url, docroot, `by_version`, and `reachable`/`problem` when the folder
+cannot have one) and `forge tunnel status --json` (public URLs).
 
 - `forge status` succeeds, and the project directory is under the `projects:`
   path it prints (`PROJECTS_DIR`).
@@ -90,6 +97,9 @@ To publish one:
 ```bash
 forge link ~/php-devforge/projects/my-app/public       # -> https://my-app.phpforge.dev
 ```
+
+`forge url` gives a project's address without publishing it — use that to find
+out where something is served before creating a link.
 
 It names the site after the project directory when the folder is `public`, makes
 the symlink relative so it also resolves inside the containers, and refuses a

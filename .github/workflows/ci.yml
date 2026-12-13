@@ -134,6 +134,26 @@ jobs:
             || { echo "$out"; echo "real directory caused skill on to fail"; exit 1; }
           grep -q 'not a link' <<<"$out" || { echo "$out"; exit 1; }
 
+          # The block names the databases that are on and follows .env; a
+          # refresh rewrites agents that have the skill and never adds one.
+          cp .env "$C/env.bak" 2>/dev/null || true
+          printf 'DEV_DOMAIN=phpforge.dev\nPROJECTS_DIR=/p\nCOMPOSE_PROFILES=php85,pg18,mail\n' > .env
+          run skill on >/dev/null
+          run skill off opencode >/dev/null
+          grep -q 'postgres18dev:5432`, and SMTP is `mailpit:1025`' "$H/.codex/AGENTS.md" \
+            || { cat "$H/.codex/AGENTS.md"; echo "block does not name the databases on"; exit 1; }
+          printf 'DEV_DOMAIN=phpforge.dev\nPROJECTS_DIR=/p\nCOMPOSE_PROFILES=php85,mariadb12\n' > .env
+          refresh() { env HOME="$H" XDG_CONFIG_HOME="$H/.config" bash -c \
+              'info(){ :; }; warn(){ :; }; err(){ :; }; . lib/compose.sh; . lib/skill.sh; skill_refresh'; }
+          refresh
+          grep -q 'mariadb12dev:3306`\.' "$H/.codex/AGENTS.md" \
+            || { cat "$H/.codex/AGENTS.md"; echo "block did not follow .env"; exit 1; }
+          test "$(grep -c 'php-devforge:start' "$H/.codex/AGENTS.md")" = 1 \
+            || { echo "refresh duplicated the block"; exit 1; }
+          test ! -e "$H/.config/opencode/AGENTS.md" \
+            || { echo "refresh hooked up an agent that was off"; exit 1; }
+          if [ -f "$C/env.bak" ]; then mv "$C/env.bak" .env; else rm -f .env; fi
+
           # Unknown agent names fail on both on and off.
           if run skill on nope 2>/dev/null; then echo "unknown agent accepted by on"; exit 1; fi
           if run skill off nope 2>/dev/null; then echo "unknown agent accepted by off"; exit 1; fi

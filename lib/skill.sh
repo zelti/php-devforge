@@ -36,8 +36,30 @@ skill_targets() {
 
 skill_path() { printf '%s/%s/SKILL.md\n' "$PWD" "$SKILL_SRC"; }
 
+# What the code in a project can reach, from the profiles that are on. Named
+# from .env rather than written once: this block used to say postgres18dev and
+# mariadb12dev to everyone, whether or not either was running.
+_skill_services() {
+    local p profiles dbs="" smtp=""
+    profiles="$(sed -ne 's/^COMPOSE_PROFILES=//p' .env 2>/dev/null | tr ',' ' ')"
+    for p in $profiles; do
+        case "$p" in
+            pg[0-9]*)      dbs="${dbs:+$dbs, }\`postgres${p#pg}dev:5432\`" ;;
+            mariadb[0-9]*) dbs="${dbs:+$dbs, }\`${p}dev:3306\`" ;;
+            mail)          smtp="\`mailpit:1025\`" ;;
+        esac
+    done
+    if [ -n "$dbs" ]; then
+        printf 'From your code the databases are %s' "$dbs"
+    else
+        printf 'No database is on (`forge db list`)'
+    fi
+    if [ -n "$smtp" ]; then printf ', and SMTP is %s.\n' "$smtp"; else printf '.\n'; fi
+}
+
 # The short form. Values come from .env so the paths are this machine's, and
-# fall back to the defaults when it has not been written yet.
+# fall back to the defaults when it has not been written yet. Rewritten by
+# skill_refresh whenever .env changes, so it never has to be kept by hand.
 skill_summary() {
     local domain proj
     domain="$(sed -ne 's/^DEV_DOMAIN=//p' .env 2>/dev/null)"; domain="${domain:-phpforge.dev}"
@@ -58,9 +80,8 @@ from nvm and are missing otherwise).
     forge status                               # domain, versions, what runs
     forge logs                                 # where PHP errors go
 
-Code is live: never restart after editing PHP or JS. From your code the
-databases are \`postgres18dev:5432\` and \`mariadb12dev:3306\`, and SMTP is
-\`mailpit:1025\`.
+Code is live: never restart after editing PHP or JS.
+$(_skill_services)
 
 Full reference: $(skill_path)
 EOF
@@ -148,4 +169,45 @@ skill_off() { # [name]
 $(skill_targets)
 EOF
     [ -z "$want" ] || [ "$matched" -eq 1 ]
+}
+
+# Brings every agent that already has the skill up to date, and touches no
+# other. A symlink needs nothing -- it reads the repo's file -- so this is about
+# the blocks, which are a copy and go stale the moment .env or the summary
+# changes. Never adds an agent: `forge skill off` has to survive an update,
+# and an agent installed later is not asked for by anyone yet.
+skill_refresh() {
+    local name kind path tmp
+    while IFS=$'\t' read -r name kind path; do
+        [ -n "$name" ] && [ "$kind" = block ] || continue
+        skill_is_on "$kind" "$path" || continue
+        # Only written when it changed, so the file's date means something.
+        tmp="$(mktemp)"
+        { printf '%s\n' "$SKILL_START"; skill_summary; printf '%s\n' "$SKILL_END"; } > "$tmp"
+        if ! awk -v s="$SKILL_START" -v e="$SKILL_END" \
+                'index($0, s) { on = 1 } on { print } index($0, e) { on = 0 }' "$path" \
+                | cmp -s - "$tmp"; then
+            _skill_block_write "$path"
+        fi
+        rm -f "$tmp"
+    done <<EOF
+$(skill_targets)
+EOF
+    return 0
+}
+
+# Names of the agents found here, split by whether they have the skill.
+skill_names() { # on|off
+    local name kind path
+    while IFS=$'\t' read -r name kind path; do
+        [ -n "$name" ] || continue
+        if skill_is_on "$kind" "$path"; then
+            [ "$1" = on ] && printf '%s\n' "$name"
+        else
+            [ "$1" = off ] && printf '%s\n' "$name"
+        fi
+    done <<EOF
+$(skill_targets)
+EOF
+    return 0
 }

@@ -635,6 +635,15 @@ cmd_link() {
     fi
     case "$name" in .*|*/*) err "Bad name: $name"; exit 1 ;; esac
 
+    # Browsers lowercase the host before it is ever sent, so a link named
+    # myApp would never be matched on Linux, where sites/ is case-sensitive:
+    # the site answered 404 with nothing pointing at the capital letter.
+    local lower; lower="$(printf '%s' "$name" | tr '[:upper:]' '[:lower:]')"
+    if [ "$lower" != "$name" ]; then
+        info "Named ${lower}: browsers send host names in lowercase"
+        name="$lower"
+    fi
+
     mkdir -p "$root/sites"
     # Relative, not absolute. The containers mount PROJECTS_DIR at a different path,
     # so an absolute link resolves on the host and points at nothing inside.
@@ -1338,7 +1347,8 @@ cmd_skill() {
                  exit 0
              fi
              skill_on "${1:-}" || { err "Unknown agent: ${1:-}"; exit 1; } ;;
-        off) shift; skill_off "${1:-}" ;;
+        off) shift
+             skill_off "${1:-}" || { err "Unknown agent: ${1:-}"; exit 1; } ;;
         path) skill_path ;;
         status|"")
              if [ -z "$targets" ]; then
@@ -1349,9 +1359,9 @@ cmd_skill() {
              while IFS=$'\t' read -r name kind path; do
                  [ -n "$name" ] || continue
                  if skill_is_on "$kind" "$path"; then
-                     printf '  %-9s ON   %s\n' "$name" "$path"
+                     printf '  %-11s ON   %s\n' "$name" "$path"
                  else
-                     printf '  %-9s off  %s\n' "$name" "$path"
+                     printf '  %-11s off  %s\n' "$name" "$path"
                  fi
              done <<EOF
 $targets

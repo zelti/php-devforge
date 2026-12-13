@@ -30,8 +30,14 @@ forge status                  # prints the domain, the PHP versions and what run
   path it prints (`PROJECTS_DIR`).
 - The project is reachable at a `*.phpforge.dev` URL (or whatever `domain:` says).
 
-If `forge` is not on the PATH, the checkout is usually `~/php-devforge-config`;
-run `~/php-devforge-config/bin/forge` instead.
+`forge` lives on the host `PATH` (usually `~/.local/bin/forge`) and talks to
+the host's Docker. If your commands run in a sandbox, it may hide either one:
+`forge: command not found`, or a permission error on the Docker socket. Then
+run `forge` outside the sandbox, however your agent allows that, instead of
+hard-coding a path or prepending `export PATH=...` -- keeping `forge` as the
+first word is what lets a prefix-based allowlist approve it. Only if it is
+genuinely not installed, call the checkout's `bin/forge` (by default
+`~/php-devforge-config/bin/forge`).
 
 ## Running commands in the project
 
@@ -262,6 +268,11 @@ pull request. `docker-compose.local.yml` does not travel.
   and redirects in that file are ignored. Apache honours the whole file.
 - **A 403 on a directory** means there is no `index.php` where the URL points —
   usually a site linked to the project root instead of its `public/`.
+- **A 404 for a folder with capitals (`myApp`)** on Linux: browsers send the
+  host in lowercase (`myapp.phpforge.dev`) and folder names are case-sensitive.
+  `forge link` names the link in lowercase for that reason; a link made by
+  hand, or a host spelling out the path (`public--myApp--projects`), needs a
+  lowercase name too.
 - **A page saying a PHP version is not installed** is not an error in your code:
   run `forge php on <version>`.
 - **A service whose profile is off does not exist**, as far as compose is

@@ -701,7 +701,7 @@ instructions differently:
 
 | Agent | How |
 |---|---|
-| Claude Code | a symlink in `~/.claude/skills/`, loaded on demand |
+| Claude Code, Antigravity | a symlink in its `skills/` folder, loaded on demand |
 | Codex, Gemini, opencode | a delimited block in their global instructions file |
 
 The block is short on purpose — a global instructions file is in context for

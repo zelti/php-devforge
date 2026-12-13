@@ -1,0 +1,7 @@
+# Third-party extensions for every PHP version, one PIE package per line.
+# A version that needs something else gets its own file here, named after
+# its tag (8.6), which replaces this one for that version only.
+imagick/imagick
+phpredis/phpredis
+apcu/apcu
+xdebug/xdebug

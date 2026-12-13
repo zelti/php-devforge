@@ -34,6 +34,10 @@ jobs:
             context: ./docker-library/php
             args: PHP_TAG=8.5
             tag: php:8.5-dev
+          - name: php
+            context: ./docker-library/php
+            args: PHP_TAG=8.6
+            tag: php:8.6-dev
           - name: apache
             context: ./docker-library/httpd
             args: ""

@@ -3,7 +3,7 @@ name: php-devforge
 description: >-
   Use when working on a PHP project served by PHP DevForge — a local Docker
   environment that serves every project under one folder at https://<name>.<dev
-  domain> (phpforge.dev by default) with PHP-FPM 8.3/8.4/8.5, Postgres, MariaDB
+  domain> (phpforge.dev by default) with PHP-FPM 8.3/8.4/8.5 (8.6 as a preview), Postgres, MariaDB
   and a mail catcher. Covers running composer, pnpm, npm and artisan inside the
   right container with `forge run`, working out a project's URL, database and
   SMTP settings, reading logs, and managing PHP versions, optional services,
@@ -223,6 +223,11 @@ forge images pull | build       # published images, or build locally
 forge certs                     # regenerate the HTTPS certificates
 forge dns status                # is the resolver pointed here?
 ```
+
+8.6 is a **preview**: its Xdebug, Redis, APCu and Imagick are pinned
+prereleases, so it can be installed (`forge php on 8.6`) and reached with
+`--p86`, but never made the default. When something fails only on 8.6, suspect
+one of those extensions before the project's code.
 
 These rewrite the checkout's `.env` and restart what is needed. **Prefer them to
 editing `.env` by hand** — `COMPOSE_PROFILES` and `PHP_VERSION` have to agree,

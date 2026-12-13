@@ -199,6 +199,30 @@ services:
       - ./custom/8.5:/usr/local/etc/php/version:ro
     logging: *json-logging
 
+  # Preview: its extensions are pinned prereleases until stable ones support
+  # it (docker-library/php/pie/8.6). The official 8.6 FPM image is thread-safe
+  # (ZTS), the first one that is, and ImageMagick's own threads inside a
+  # threaded PHP are a known source of crashes: one thread is plenty here.
+  php86dev:
+    extends:
+      file: php-base.yml
+      service: php
+    profiles: ["php86"]
+    image: ghcr.io/zelti/php-devforge/php:8.6-dev
+    pull_policy: ${IMAGE_MODE:-missing}
+    container_name: php86dev
+    hostname: ${USERNAME}-php86dev
+    build:
+      context: ./docker-library/php
+      args:
+        PHP_TAG: "8.6"
+        NODE_VERSION: "${NODE_VERSION}"
+    environment:
+      - MAGICK_THREAD_LIMIT=1
+    volumes:
+      - ./custom/8.6:/usr/local/etc/php/version:ro
+    logging: *json-logging
+
 
 volumes:
   dataphp-devforge:

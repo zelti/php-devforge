@@ -185,15 +185,19 @@ DEF_PHPS="$(printf '%s\n' "${COMPOSE_PROFILES:-}" | tr ',' '\n' \
 # the installer must not move the default: it answers every plain host name, and
 # "the lowest one you happen to have" is not a decision anybody made.
 default_php() { # picked versions -> the one to offer
-    local picked="$1"
+    local picked="$1" v
     grep -qx "$DEF_PHP" <<<"$(printf '%s\n' $picked)" && { echo "$DEF_PHP"; return; }
+    # A preview is never offered as the default; forge use refuses it too.
+    for v in $picked; do is_preview "$v" || { echo "$v"; return; }; done
     echo "${picked%% *}"
 }
 
 opts=()
 while read -r v; do
     [ -n "$v" ] || continue
-    opts+=("${v}	PHP $(echo "$v" | sed 's/\(.\)\(.\)/\1.\2/')")
+    label="PHP $(echo "$v" | sed 's/\(.\)\(.\)/\1.\2/')"
+    is_preview "$v" && label="$label (preview: prerelease extensions)"
+    opts+=("${v}	${label}")
 done <<EOF
 $PHP_LIST
 EOF
@@ -216,7 +220,10 @@ else
     PHPS="${PHPS//,/ }"
     if [ "$(printf '%s\n' $PHPS | grep -c .)" -gt 1 ]; then
         sel=()
-        for v in $PHPS; do sel+=("${v}	PHP $(echo "$v" | sed 's/\(.\)\(.\)/\1.\2/')"); done
+        for v in $PHPS; do
+            is_preview "$v" && continue
+            sel+=("${v}	PHP $(echo "$v" | sed 's/\(.\)\(.\)/\1.\2/')")
+        done
         PHPV="$(menu_one "Default version (answers host names with no --pNN)" \
                 "$(default_php "$PHPS")" "${sel[@]}")"
     else
@@ -225,6 +232,11 @@ else
 fi
 
 PHPV="${PHPV//./}"
+if is_preview "$PHPV"; then
+    err "PHP $(echo "$PHPV" | sed 's/\(.\)\(.\)/\1.\2/') is a preview and cannot be the default."
+    echo "  Pick a stable one first, e.g. --php=85,86" >&2
+    exit 1
+fi
 
 if [ -n "$OPT_IMAGES" ]; then
     IMAGES="$OPT_IMAGES"

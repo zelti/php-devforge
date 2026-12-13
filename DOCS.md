@@ -194,6 +194,15 @@ answer a plain host name.
 Asking for a version you did not install returns a page that says so and names the
 command to add it, rather than a bare 503.
 
+**PHP 8.6 is a preview.** PHP itself is stable, but Xdebug, Redis, APCu and
+Imagick had no stable release that builds on it yet, so its image pins exact
+prereleases — never a moving branch. Install it with `forge php on 8.6` and reach a
+site on it with `--p86`; it cannot be the default. Its official image is also the
+first thread-safe (ZTS) one, which your code does not notice. A weekly job tries
+each newer stable release on 8.6 and opens an issue when one builds; once all four
+have one, 8.6 stops being a preview. What is pinned, and why, is in
+`docker-library/php/pie/8.6`.
+
 ### 🔄 Development Workflow
 
 - Edit code in your editor — the files are volume-mounted, so changes are live

@@ -51,6 +51,15 @@ php_versions() {
     printf '%s\n' "$out" | sed -n 's/^php\([0-9][0-9]\)dev$/\1/p' | sort
 }
 
+# A preview version builds with prerelease extensions pinned in its own list
+# (docker-library/php/pie/8.6); that file existing is the whole definition, so
+# the day it is deleted the version stops being one, with nothing else to edit.
+# Takes 86 or 8.6.
+is_preview() {
+    local v="${1//./}"
+    [ -f "docker-library/php/pie/${v:0:1}.${v:1}" ]
+}
+
 # docker-compose.yml mounts ./custom/<version> into each PHP container. Docker
 # creates a missing bind-mount source as root, which is how an unwritable folder
 # appears in your project; creating them first keeps them yours. Idempotent, so

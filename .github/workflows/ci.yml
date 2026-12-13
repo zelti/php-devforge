@@ -490,7 +490,10 @@ jobs:
           test -L "$HOME/.local/bin/forge" || { echo "installer did not link forge"; exit 1; }
           export PATH="$HOME/.local/bin:$PATH"
           cd /tmp    # it must work from anywhere, not just the checkout
-          forge help | grep -q "out of 8.3, 8.4, 8.5" || { echo "versions not discovered"; exit 1; }
+          forge help | grep -q "out of 8.3, 8.4, 8.5, 8.6" || { echo "versions not discovered"; exit 1; }
+          # A preview is listed as one, and can never become the default.
+          forge php list | grep -qE '^\s+8\.6\s+off.*preview' || { forge php list; echo "8.6 not marked preview"; exit 1; }
+          if forge use 8.6 2>/dev/null; then echo "a preview became the default"; exit 1; fi
           forge status | grep -q "PHP DevForge"
           forge images status
           # unknown versions must be refused, not passed to docker
@@ -500,7 +503,9 @@ jobs:
       - name: build images
         # Every PHP version is built. 8.5 broke silently once: opcache became
         # built-in and docker-php-ext-install started failing on it.
-        run: docker compose build php83dev php84dev php85dev apachedev
+        # 8.6 too: its extensions are pinned prereleases, and this is where a
+        # pin that stopped building shows up before publish.yml meets it.
+        run: docker compose build php83dev php84dev php85dev php86dev apachedev
 
       # The rest of the run needs all three. Adding them through forge rather than
       # by naming services proves the command people are told to use, and keeps

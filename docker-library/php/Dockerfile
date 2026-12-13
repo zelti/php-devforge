@@ -54,10 +54,21 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # every version keeps this file to one path. PIE checks for libtoolize, hence
 # libtool above. --skip-enable-extension leaves enabling to us, so xdebug stays
 # off until the xdebug script turns it on.
+#
+# Which packages: pie/default, unless pie/<PHP_TAG> exists -- a version whose
+# extensions have no stable release for it yet pins prereleases there (that
+# file is also what makes forge call the version a preview). Only the two
+# files that can apply are copied, so pinning 8.6 does not invalidate the
+# cache of the other versions.
+ARG PHP_TAG
 COPY --from=ghcr.io/php/pie:1-bin /pie /usr/local/bin/pie
-RUN pie install --no-interaction --skip-enable-extension \
-        imagick/imagick phpredis/phpredis apcu/apcu xdebug/xdebug \
-    && docker-php-ext-enable imagick redis apcu
+COPY pie/default pie/${PHP_TAG}* /tmp/pie/
+RUN list=/tmp/pie/default; [ -f "/tmp/pie/${PHP_TAG}" ] && list="/tmp/pie/${PHP_TAG}"; \
+    mapfile -t pkgs < <(sed -e 's/[[:space:]][[:space:]]*#.*$//; s/[[:space:]]*$//' -e '/^#/d; /^$/d' "$list"); \
+    echo "PIE packages from ${list}: ${pkgs[*]}"; \
+    pie install --no-interaction --skip-enable-extension "${pkgs[@]}" \
+    && docker-php-ext-enable imagick redis apcu \
+    && rm -rf /tmp/pie
 
 # Instalar Composer
 COPY --from=composer:2 /usr/bin/composer /usr/bin/composer

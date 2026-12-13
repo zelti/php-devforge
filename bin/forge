@@ -118,8 +118,10 @@ need_env() {
 # this a one-time notice.
 ensure_php_profiles() {
     grep -qE '^php[0-9][0-9]$' <<<"$(enabled_profiles)" && return 0
-    local versions keep add
-    versions="$(php_versions)"
+    local versions keep add v
+    # Not a preview: no .env from before profiles ever ran one, and one that
+    # is not stable has no business being switched on by a migration.
+    versions="$(php_versions | while read -r v; do is_preview "$v" || echo "$v"; done)"
     [ -n "$versions" ] || return 0
     keep="$(enabled_profiles)"
     add="$(printf 'php%s\n' $versions)"
@@ -221,6 +223,13 @@ cmd_use() {
     need_env
     [ $# -ge 1 ] || { err "Which version? e.g. forge use 8.5"; exit 1; }
     local v; v="$(normalise "$1")"
+    # The default answers every host name with no --pNN; a version whose
+    # extensions are prereleases is not that.
+    if is_preview "$v"; then
+        err "PHP $(echo "$v" | pretty) is a preview: it can be installed, not made the default."
+        echo "  Install it:  forge php on $(echo "$v" | pretty)   then use https://<site>--p${v}.$(dev_domain)" >&2
+        exit 1
+    fi
     if ! is_on "php$v"; then
         info "PHP $(echo "$v" | pretty) is not installed yet; adding it"
         local keep; keep="$(enabled_profiles)"
@@ -594,9 +603,11 @@ cmd_php() {
         list)
             php_versions | while read -r p; do
                 [ -n "$p" ] || continue
+                local note=""
+                is_preview "$p" && note="  preview: prerelease extensions"
                 if   [ "$p" = "$def" ]; then printf '    %-5s ON    default\n' "$(printf '%s' "$p" | pretty)"
-                elif is_on "php$p";     then printf '    %-5s ON\n'            "$(printf '%s' "$p" | pretty)"
-                else                         printf '    %-5s off   about 2 GB to install\n' "$(printf '%s' "$p" | pretty)"
+                elif is_on "php$p";     then printf '    %-5s ON%s\n'           "$(printf '%s' "$p" | pretty)" "$note"
+                else                         printf '    %-5s off   about 2 GB to install%s\n' "$(printf '%s' "$p" | pretty)" "$note"
                 fi
             done
             ;;
@@ -607,6 +618,12 @@ cmd_php() {
                 err "PHP $(printf '%s' "$v" | pretty) is the default; nothing would answer a plain host name."
                 echo "  Point the default elsewhere first:  forge use <version>" >&2
                 exit 1
+            fi
+            if [ "$action" = on ] && is_preview "$v"; then
+                warn "PHP $(printf '%s' "$v" | pretty) is a preview: Xdebug, Redis, APCu and Imagick are"
+                echo "  prereleases until stable versions support it. Fine for trying a project"
+                echo "  on it, not for judging a bug in one of them. It cannot be the default;"
+                echo "  reach it with --p${v}: https://<site>--p${v}.$(dev_domain)"
             fi
             cmd_profile "$action" "php$v"
             ;;

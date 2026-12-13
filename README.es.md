@@ -7,7 +7,7 @@
 [![Release](https://img.shields.io/github/v/release/zelti/php-devforge)](https://github.com/zelti/php-devforge/releases/latest)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![CI](https://github.com/zelti/php-devforge/actions/workflows/ci.yml/badge.svg)](https://github.com/zelti/php-devforge/actions/workflows/ci.yml)
-![PHP](https://img.shields.io/badge/PHP-8.3%20%7C%208.4%20%7C%208.5-777BB4)
+![PHP](https://img.shields.io/badge/PHP-8.3%20%7C%208.4%20%7C%208.5%20%7C%208.6%20preview-777BB4)
 [![GitHub last commit](https://img.shields.io/github/last-commit/zelti/php-devforge)](https://github.com/zelti/php-devforge/commits/main)
 
 [English](README.md) · **Español**
@@ -74,7 +74,7 @@ pensado para tener muchos proyectos sobre un mismo entorno, sin configurar ningu
 
 ## 📖 Qué incluye
 
-- **Apache (o nginx) + PHP-FPM 8.3, 8.4 y 8.5** — instala las que quieras, elegidas por petición
+- **Apache (o nginx) + PHP-FPM 8.3, 8.4 y 8.5, más 8.6 en preview** — instala las que quieras, elegidas por petición
 - **El dominio que tú quieras** — `phpforge.dev` es solo el de por defecto; el instalador pregunta
 - **HTTPS automático** con una CA de confianza local, y DNS comodín que solo toca tu dominio de desarrollo
 - **Edición en vivo** — los ficheros están montados, no hay nada que sincronizar

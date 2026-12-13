@@ -1,0 +1,14 @@
+# PHP 8.6 -- PREVIEW. A file here for a version is what makes it a preview:
+# forge marks it so and will not make it the default. It goes away when every
+# line below is a stable release, and 8.6 then uses ./default like the rest.
+#
+# None of these four had a stable release that builds on 8.6 when this was
+# written, so each is pinned to an exact prerelease or commit -- never a
+# moving branch, so the image cannot change without a commit here.
+# "after" is the last stable release known NOT to work on 8.6:
+# .github/workflows/php-preview-watch.yml looks each week for a newer one,
+# tries it on 8.6, and opens an issue when one builds.
+imagick/imagick:dev-master#6e058f221ce6e51173608b99da6e47e45b621934   # after 3.8.1
+phpredis/phpredis:6.4.0RC3                                             # after 6.3.0
+apcu/apcu:dev-master#5f76aa6322da038885e4eeb2b59f9708a4266206          # after 5.1.28
+xdebug/xdebug:3.6.0alpha1                                              # after 3.5.3

@@ -196,6 +196,15 @@ nombre de host normal tendría quién lo atienda.
 Pedir una versión que no instalaste devuelve una página que lo explica y dice el
 comando para añadirla, en vez de un 503 pelado.
 
+**PHP 8.6 es preview.** PHP en sí es estable, pero Xdebug, Redis, APCu e Imagick
+todavía no tenían una versión estable que compile en él, así que su imagen fija
+prereleases exactas — nunca una rama que se mueve. Se instala con
+`forge php on 8.6` y se llega a un sitio en ella con `--p86`; no puede ser la de
+por defecto. Su imagen oficial es además la primera thread-safe (ZTS), algo que tu
+código no nota. Un job semanal prueba cada versión estable nueva en 8.6 y abre un
+issue cuando una compila; cuando las cuatro la tengan, 8.6 deja de ser preview. Qué
+está fijado, y por qué, está en `docker-library/php/pie/8.6`.
+
 ### 🔄 Día a día
 
 - Edita el código en tu editor — los archivos están montados, los cambios son inmediatos

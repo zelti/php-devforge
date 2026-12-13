@@ -1,0 +1,93 @@
+name: PHP preview watch
+
+# A preview PHP version (docker-library/php/pie/<version>) builds with pinned
+# prerelease extensions. Each week this looks for a newer stable release of
+# each one, tries it on that PHP, and opens an issue for every one that
+# builds -- the pin can then be replaced by hand, and once all are stable the
+# file goes and the version stops being a preview.
+#
+# An issue rather than a pull request: this repository does not let Actions
+# open pull requests, and a pull request opened with GITHUB_TOKEN would not
+# run CI anyway. The build below is the check that matters.
+
+on:
+  schedule:
+    - cron: "17 9 * * 1"   # Mondays, 09:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: look for stable releases
+        id: look
+        run: |
+          : > candidates.txt
+          for f in docker-library/php/pie/[0-9]*; do
+            [ -f "$f" ] || continue
+            v="$(basename "$f")"
+            python3 .github/scripts/php-preview-watch.py "$f" | sed "s/^/$v /" >> candidates.txt
+          done
+          cat candidates.txt
+          echo "count=$(grep -c . candidates.txt || true)" >> "$GITHUB_OUTPUT"
+
+      # Built on the official image, the same base as ours, with only what
+      # the extensions need -- a stable release that declares support can
+      # still fail to compile, which is exactly what kept 8.6 a preview.
+      - name: try each one, and open an issue when it builds
+        if: steps.look.outputs.count != '0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          while read -r v package pin candidate; do
+            [ -n "$v" ] || continue
+            title="PHP ${v}: ${package} ${candidate} builds -- replace the ${pin#*:} pin"
+            if gh issue list --state open --search "in:title \"${title}\"" --json title -q '.[].title' | grep -qxF "$title"; then
+              echo "already reported: $title"; continue
+            fi
+            if docker run --rm "php:${v}-fpm" bash -c "
+                set -e
+                apt-get update -qq && apt-get install -y -qq --no-install-recommends \
+                    libmagickwand-dev git unzip build-essential libtool >/dev/null
+                curl -fsSL -o /usr/local/bin/pie https://github.com/php/pie/releases/latest/download/pie.phar
+                chmod +x /usr/local/bin/pie
+                pie install --no-interaction '${package}:${candidate}'
+                php -m" > build.log 2>&1; then
+              echo "builds: $package $candidate on $v"
+              gh issue create --title "$title" --body "$(cat <<BODY
+          The weekly check built **${package} ${candidate}** on \`php:${v}-fpm\`, and it loaded.
+
+          In \`docker-library/php/pie/${v}\`, replace
+
+              ${package}:${pin}
+
+          with
+
+              ${package}:${candidate}
+
+          (or with a bare \`${package}\` once a stable release is all this file pins).
+          When no line in that file is pinned any more, delete the file: PHP ${v}
+          then uses \`pie/default\` and stops being a preview.
+
+          The CI build of the pull request is the real check -- this one only
+          compiled the extension on its own.
+
+          <details><summary>Build log (tail)</summary>
+
+          \`\`\`
+          $(tail -25 build.log)
+          \`\`\`
+          </details>
+          BODY
+          )"
+            else
+              echo "does not build yet: $package $candidate on $v"
+              tail -15 build.log
+            fi
+          done < candidates.txt

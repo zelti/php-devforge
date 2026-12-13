@@ -27,10 +27,11 @@ _skill_target() { # name kind path detect-dir
 # name<TAB>kind<TAB>path for every agent found. Adding one is a line here.
 skill_targets() {
     local cfg="${XDG_CONFIG_HOME:-$HOME/.config}"
-    _skill_target claude   skill "$HOME/.claude/skills/php-devforge" "$HOME/.claude"
-    _skill_target codex    block "$HOME/.codex/AGENTS.md"            "$HOME/.codex"
-    _skill_target gemini   block "$HOME/.gemini/GEMINI.md"           "$HOME/.gemini"
-    _skill_target opencode block "$cfg/opencode/AGENTS.md"           "$cfg/opencode"
+    _skill_target antigravity skill "$HOME/.gemini/config/skills/php-devforge" "$HOME/.gemini/config"
+    _skill_target claude      skill "$HOME/.claude/skills/php-devforge"        "$HOME/.claude"
+    _skill_target codex       block "$HOME/.codex/AGENTS.md"                   "$HOME/.codex"
+    _skill_target gemini      block "$HOME/.gemini/GEMINI.md"                  "$HOME/.gemini"
+    _skill_target opencode    block "$cfg/opencode/AGENTS.md"                  "$cfg/opencode"
 }
 
 skill_path() { printf '%s/%s/SKILL.md\n' "$PWD" "$SKILL_SRC"; }
@@ -109,32 +110,34 @@ skill_is_on() { # kind path
     esac
 }
 
-skill_on() { # [name] -> 0 if anything was hooked up
-    local want="${1:-}" name kind path did=0
+# 0 when the named agent exists (or none was named), 1 when it does not.
+skill_on() { # [name]
+    local want="${1:-}" name kind path matched=0
     while IFS=$'\t' read -r name kind path; do
         [ -n "$name" ] || continue
         [ -z "$want" ] || [ "$want" = "$name" ] || continue
+        matched=1
         if [ "$kind" = "skill" ] && [ -e "$path" ] && [ ! -L "$path" ]; then
             warn "$path exists and is not a link. Left alone."
             continue
         fi
         case "$kind" in
             skill) mkdir -p "$(dirname "$path")"; ln -sfn "$PWD/$SKILL_SRC" "$path" ;;
-            block) _skill_block_write "$path" ;;
+            block) mkdir -p "$(dirname "$path")"; _skill_block_write "$path" ;;
         esac
         info "$name: $path"
-        did=1
     done <<EOF
 $(skill_targets)
 EOF
-    [ "$did" -eq 1 ]
+    [ -z "$want" ] || [ "$matched" -eq 1 ]
 }
 
 skill_off() { # [name]
-    local want="${1:-}" name kind path
+    local want="${1:-}" name kind path matched=0
     while IFS=$'\t' read -r name kind path; do
         [ -n "$name" ] || continue
         [ -z "$want" ] || [ "$want" = "$name" ] || continue
+        matched=1
         skill_is_on "$kind" "$path" || continue
         case "$kind" in
             skill) rm -f "$path" ;;
@@ -144,5 +147,5 @@ skill_off() { # [name]
     done <<EOF
 $(skill_targets)
 EOF
-    return 0
+    [ -z "$want" ] || [ "$matched" -eq 1 ]
 }

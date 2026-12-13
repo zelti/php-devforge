@@ -113,6 +113,26 @@ jobs:
             || { echo "a file we created was left behind"; exit 1; }
           test ! -e "$H/.claude/skills/php-devforge" \
             || { echo "the symlink was left behind"; exit 1; }
+
+          # Antigravity gets a skill symlink under ~/.gemini/config/skills/.
+          mkdir -p "$H/.gemini/config"
+          run skill on antigravity
+          test -f "$H/.gemini/config/skills/php-devforge/SKILL.md" \
+            || { echo "the antigravity symlink does not resolve"; exit 1; }
+          run skill off antigravity
+          test ! -e "$H/.gemini/config/skills/php-devforge" \
+            || { echo "the antigravity symlink was left behind"; exit 1; }
+
+          # A real directory at the target path is left alone with a warning,
+          # not misreported as an unknown agent.
+          mkdir -p "$H/.gemini/config/skills/php-devforge"
+          out="$(run skill on antigravity 2>&1)" \
+            || { echo "$out"; echo "real directory caused skill on to fail"; exit 1; }
+          grep -q 'not a link' <<<"$out" || { echo "$out"; exit 1; }
+
+          # Unknown agent names fail on both on and off.
+          if run skill on nope 2>/dev/null; then echo "unknown agent accepted by on"; exit 1; fi
+          if run skill off nope 2>/dev/null; then echo "unknown agent accepted by off"; exit 1; fi
           rm -rf "$H"
 
       - name: the helper scripts compile

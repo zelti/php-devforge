@@ -712,7 +712,7 @@ carga las instrucciones distinto:
 
 | Agente | Cómo |
 |---|---|
-| Claude Code | un symlink en `~/.claude/skills/`, se carga cuando hace falta |
+| Claude Code, Antigravity | un symlink en su carpeta `skills/`, se carga cuando hace falta |
 | Codex, Gemini, opencode | un bloque delimitado en su archivo global de instrucciones |
 
 El bloque es corto a propósito: un archivo global está en el contexto de cada

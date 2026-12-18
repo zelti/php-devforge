@@ -36,6 +36,7 @@ tunnel_cf() {
 EOF
 sed -n '/^cert_zone_id()/,/^tunnel_dns_by_hand() {/p' "$FORGE" | sed '$d' >> "$WORK/lib.sh"
 sed -n '/^tunnel_dns_by_hand() {/,/^}/p' "$FORGE" >> "$WORK/lib.sh"
+sed -n '/^tunnel_pick_host() {/,/^}/p' "$FORGE" >> "$WORK/lib.sh"
 
 # run <home> <expect-exit> <grep-for> <command...>
 run() {
@@ -78,5 +79,30 @@ H="$WORK/fresh"; mkdir -p "$H"
 NEXT_LOGIN=id-two run "$H" 0 "Logged in for two.test" tunnel_login two.test
 has "$H/cert.pem"
 run "$H" 1 "not under any domain you logged in to (two.test)" tunnel_route_dns a.one.test
+
+# The hostname `add` uses when none is typed. A bare `add` once moved
+# drhidraulica.yostin.cl to drhidraulica.ardolie.cl because ardolie.cl came
+# first in the list.
+# pick <sites-file-content> <expect-exit> <expect-stdout> <grep-stderr> <name> <old> <typed>
+pick() {
+    local sites="$1" want="$2" want_out="$3" pat="$4" out errf code=0; shift 4
+    printf '%b' "$sites" > "$WORK/sites"; errf="$WORK/pick.err"
+    out="$(TUNNEL_SITES="$WORK/sites" bash -c 'source "$0"; tunnel_pick_host "$@"' "$WORK/lib.sh" "$@" 2>"$errf")" || code=$?
+    if [ "$code" = "$want" ] && [ "$out" = "$want_out" ] && { [ -z "$pat" ] || grep -q -- "$pat" "$errf"; }; then
+        echo "ok    pick $*"
+    else
+        echo "FAIL  pick $*  (exit $code/$want, got '$out' wanted '$want_out', stderr wanted: $pat)"
+        sed 's/^/      /' "$errf"; fails=$((fails + 1))
+    fi
+}
+TWO='bakerone\tbakerone.ardolie.cl\ndrhidraulica\tdrhidraulica.yostin.cl\n'
+ONE='a\ta.tunnel.one.test\nb\tb.tunnel.one.test\n'
+pick "$TWO" 0 drhidraulica.yostin.cl "keeping it"          drhidraulica drhidraulica.yostin.cl ""
+pick "$TWO" 1 ""                     "more than one domain"  newsite "" ""
+pick "$TWO" 1 ""                     "newsite.yostin.cl"     newsite "" ""
+pick "$ONE" 0 c.tunnel.one.test      ""                      c "" ""
+pick ""     1 ""                     "none to copy"          c "" ""
+pick "$TWO" 0 drhidraulica.ardolie.cl "stops answering"      drhidraulica drhidraulica.yostin.cl drhidraulica.ardolie.cl
+pick "$TWO" 0 x.yostin.cl            ""                      x "" x.yostin.cl
 
 [ "$fails" = 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }

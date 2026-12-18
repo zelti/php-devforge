@@ -371,8 +371,13 @@ forge tunnel status
 forge tunnel rm mi-app
 ```
 
-Tras el primero puedes omitir el nombre: `forge tunnel add otra-app` copia la
-forma de lo que ya esté mapeado. Se pueden publicar varios proyectos a la vez, y
+Tras el primero puedes omitir el nombre: `forge tunnel add otra-app` copia el
+dominio de lo que ya esté mapeado, solo mientras todos los sitios compartan uno;
+con sitios en dos dominios, pide el nombre completo en vez de adivinar. Un
+proyecto ya mapeado conserva su nombre si vuelves a correr `add` sin uno, así que
+eso solo lo refresca (un `--php`, por ejemplo); escribir un nombre distinto lo
+mueve, y `add` lo avisa, porque el anterior deja de responder. La carpeta siempre
+es obligatoria: `forge tunnel add .` para la que estás. Se pueden publicar varios proyectos a la vez, y
 `forge tunnel on` los sirve todos por una sola conexión.
 
 `forge tunnel off` para el túnel y deja los registros DNS donde estaban; quien

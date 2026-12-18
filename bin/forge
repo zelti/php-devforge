@@ -833,15 +833,19 @@ need_login() {
 # first login's copy: tunnel create/list/token are account-wide and any zone's
 # cert does for them, and a setup from before this keeps working untouched.
 
-# The zone ID inside a cert. The PEM body is base64 JSON with zoneID,
-# accountID and an API token; only the ID is read, nothing leaves the machine.
-# It tells two certs for the same zone apart without asking Cloudflare.
-cert_zone_id() {
+# A field of a cert. The PEM body is base64 JSON with zoneID, accountID and
+# apiToken. The zone ID tells two certs for the same zone apart without asking
+# Cloudflare. The token is the one `cloudflared tunnel login` was granted for
+# that zone -- the same one `route dns` creates records with -- and forge uses
+# it only to read and remove the records of this tunnel (`forge tunnel dns`).
+# It is sent to api.cloudflare.com and nowhere else, never on a command line.
+cert_field() {
     [ -f "$1" ] || return 0
     sed -n '/BEGIN ARGO TUNNEL TOKEN/,/END ARGO TUNNEL TOKEN/{/-----/d;p;}' "$1" \
         | tr -d '\n\r' | base64 -d 2>/dev/null \
-        | grep -oE '"zoneID" *: *"[^"]*"' | sed -E 's/.*"([^"]*)"$/\1/' || true
+        | grep -oE "\"$2\" *: *\"[^\"]*\"" | sed -E 's/.*"([^"]*)"$/\1/' || true
 }
+cert_zone_id() { cert_field "$1" zoneID; }
 
 # Zones with a cert of their own, longest first so the most specific wins.
 tunnel_zones() {
@@ -1278,6 +1282,139 @@ tunnel_add() {
     fi
 }
 
+# ── What is in Cloudflare's DNS for this tunnel ──
+#
+# cloudflared can create a record (`route dns`) but has no way to list or
+# delete one, so forge asks the API itself, with each zone's login token.
+
+# The tunnel's ID from the config forge wrote, which needs no container;
+# asking cloudflared is the fallback.
+tunnel_uuid_local() {
+    local id=""
+    [ -f "$TUNNEL_CONFIG" ] && id="$(sed -n 's|^credentials-file: .*/\([^/]*\)\.json$|\1|p' "$TUNNEL_CONFIG")"
+    [ -n "$id" ] || id="$(tunnel_uuid)"
+    printf '%s\n' "$id"
+}
+
+# GET <path> from the Cloudflare API with a cert's token. The token goes to
+# curl on stdin, so it never shows up in `ps`.
+cf_get() {
+    local tok; tok="$(cert_field "$1" apiToken)"
+    [ -n "$tok" ] || { echo '{"success":false,"errors":[{"message":"no API token in this login"}]}'; return 0; }
+    printf 'Authorization: Bearer %s\n' "$tok" \
+        | curl -sS --max-time 20 -H @- "https://api.cloudflare.com/client/v4$2" 2>&1 \
+        || echo '{"success":false,"errors":[{"message":"could not reach api.cloudflare.com"}]}'
+}
+
+# Every CNAME in a zone that points at some tunnel, as "host<TAB>target".
+# Written by hand rather than through jq, which the host may not have: records
+# are split on their "id" key, and each one has a single name and content.
+# Fails with Cloudflare's message on stdout.
+tunnel_dns_records() {
+    local zone="$1" cert="${CLOUDFLARED_HOME}/cert-$1.pem" id page=1 body n
+    id="$(cert_zone_id "$cert")"
+    [ -n "$id" ] || { echo "no zone ID in cert-${zone}.pem"; return 1; }
+    while :; do
+        body="$(cf_get "$cert" "/zones/${id}/dns_records?type=CNAME&per_page=100&page=${page}")"
+        if ! grep -q '"success" *: *true' <<<"$body"; then
+            grep -oE '"message" *: *"[^"]*"' <<<"$body" | head -1 | sed -E 's/.*"([^"]*)"$/\1/'
+            grep -q '"message"' <<<"$body" || echo "unexpected answer from Cloudflare"
+            return 1
+        fi
+        n="$(sed 's/{"id"/\n{"id"/g' <<<"$body" | grep -c '^{"id"' || true)"
+        sed 's/{"id"/\n{"id"/g' <<<"$body" | grep '^{"id"' | while IFS= read -r rec; do
+            local name content
+            name="$(grep -oE '"name" *: *"[^"]*"' <<<"$rec" | head -1 | sed -E 's/.*"([^"]*)"$/\1/')"
+            content="$(grep -oE '"content" *: *"[^"]*"' <<<"$rec" | head -1 | sed -E 's/.*"([^"]*)"$/\1/')"
+            case "$content" in *.cfargotunnel.com) printf '%s\t%s\n' "$name" "$content" ;; esac
+        done
+        [ "$n" -ge 100 ] || break
+        page=$((page + 1))
+    done
+}
+
+# Each tunnel record of every logged-in zone, as
+# "zone<TAB>host<TAB>state<TAB>site", state being in_use, orphan or
+# other_tunnel -- or "zone<TAB>-<TAB>error<TAB>message" for a zone the API
+# would not answer for.
+tunnel_dns_scan() {
+    local uuid zone out host target site
+    uuid="$(tunnel_uuid_local)"
+    while IFS= read -r zone; do
+        [ -n "$zone" ] || continue
+        if ! out="$(tunnel_dns_records "$zone")"; then
+            printf '%s\t-\terror\t%s\n' "$zone" "$out"; continue
+        fi
+        while IFS=$'\t' read -r host target; do
+            [ -n "$host" ] || continue
+            if [ "$target" != "${uuid}.cfargotunnel.com" ]; then
+                printf '%s\t%s\tother_tunnel\t\n' "$zone" "$host"; continue
+            fi
+            site="$(awk -F'\t' -v h="$host" '$2 == h { print $1; exit }' "$TUNNEL_SITES" 2>/dev/null)"
+            if [ -n "$site" ]; then
+                printf '%s\t%s\tin_use\t%s\n' "$zone" "$host" "$site"
+            else
+                printf '%s\t%s\torphan\t\n' "$zone" "$host"
+            fi
+        done <<<"$out"
+    done <<EOF
+$(tunnel_zones)
+EOF
+}
+
+tunnel_dns() {
+    local json=0 scan zone host state site last="" orphans=0 first=1
+    [ "${1:-}" = --json ] && json=1
+    need_login
+    if [ -z "$(tunnel_zones)" ]; then
+        err "No domain has a login of its own, so there is nothing to look in."
+        echo "  Run:  forge tunnel login <yourdomain.com>" >&2
+        exit 1
+    fi
+    command -v curl >/dev/null || { err "curl is needed to ask Cloudflare."; exit 1; }
+    scan="$(tunnel_dns_scan)"
+
+    if [ "$json" = 1 ]; then
+        printf '{"records":['
+        while IFS=$'\t' read -r zone host state site; do
+            [ -n "$zone" ] && [ "$state" != error ] || continue
+            [ "$first" = 1 ] || printf ','; first=0
+            printf '{"zone":%s,"host":%s,"state":%s,"site":%s}' "$(json_str "$zone")" "$(json_str "$host")" \
+                "$(json_str "$state")" "$( [ -n "$site" ] && json_str "$site" || printf null)"
+        done <<<"$scan"
+        printf '],"errors":['; first=1
+        while IFS=$'\t' read -r zone host state site; do
+            [ "$state" = error ] || continue
+            [ "$first" = 1 ] || printf ','; first=0
+            printf '{"zone":%s,"message":%s}' "$(json_str "$zone")" "$(json_str "$site")"
+        done <<<"$scan"
+        printf '],"orphans":%s}\n' "$(awk -F'\t' '$3 == "orphan"' <<<"$scan" | grep -c . || true)"
+        return 0
+    fi
+
+    while IFS=$'\t' read -r zone host state site; do
+        [ -n "$zone" ] || continue
+        if [ "$zone" != "$last" ]; then
+            [ -n "$last" ] && echo ""
+            echo "$zone"; last="$zone"
+        fi
+        case "$state" in
+            in_use)       printf '  %-38s in use        -> %s\n' "$host" "$site" ;;
+            orphan)       printf '  %-38s orphan        (points at this tunnel, nothing uses it)\n' "$host"; orphans=$((orphans + 1)) ;;
+            other_tunnel) printf '  %-38s other tunnel  (not this machine'"'"'s; left alone)\n' "$host" ;;
+            error)        warn "  could not list it: ${site}" ;;
+        esac
+    done <<<"$scan"
+    [ -n "$last" ] || { echo "  No tunnel records in any logged-in domain."; return 0; }
+    echo ""
+    if [ "$orphans" = 0 ]; then
+        info "No orphans."
+    else
+        warn "${orphans} orphan(s): records that answer with a Cloudflare error page."
+        echo "  Delete them in the Cloudflare dashboard, under DNS > Records."
+    fi
+}
+
 tunnel_rm() {
     local name tmp hostname
     name="${1:-}"
@@ -1374,6 +1511,7 @@ cmd_tunnel() {
                 tunnel_status ;;
         off)    cmd_profile off tunnel ;;
         status) if [ "${2:-}" = --json ]; then tunnel_status_json; else tunnel_status; fi ;;
+        dns)    shift; tunnel_dns "$@" ;;
         -h|--help)
                 echo "  forge tunnel [folder] [--php <v>]      a throwaway public URL, no account needed"
                 echo "                                         (no folder: uses where you are standing)"
@@ -1387,6 +1525,8 @@ cmd_tunnel() {
                 echo "                                         host, keeps the one it has, or copies the"
                 echo "                                         domain when all sites share one"
                 echo "  forge tunnel rm <name>                  stop publishing it"
+                echo "  forge tunnel dns [--json]               this tunnel's DNS records in Cloudflare:"
+                echo "                                         in use, orphaned, or another tunnel's"
                 echo "  forge tunnel on|off|status              the background tunnel" ;;
         *)      tunnel_quick "$@" ;;
     esac

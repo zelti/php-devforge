@@ -1168,15 +1168,58 @@ tunnel_quick() {
     done
 }
 
+# The hostname `add` uses when none is typed, or a word about the one typed.
+#   - Already mapped: keep that hostname -- running `add` again refreshes the
+#     mapping (a --php pin, say), it does not move the site.
+#   - Not mapped: borrow the domain part of what is mapped, but only when every
+#     mapping shares it. With sites on two domains there is no right guess, and
+#     a wrong one creates a DNS record under somebody else's domain.
+#   - Typed, and different from the one mapped: say so, since the old one stops
+#     answering.
+# tunnel_pick_host <name> <current-host> <typed-host>
+tunnel_pick_host() {
+    local name="$1" old="$2" host="$3" suffixes n
+    if [ -n "$host" ]; then
+        [ -n "$old" ] && [ "$old" != "$host" ] && warn "${name} moves from ${old} to ${host}; ${old} stops answering." >&2
+        printf '%s\n' "$host"; return 0
+    fi
+    if [ -n "$old" ]; then
+        info "${name} is already at ${old}; keeping it. To move it:  forge tunnel add <folder> <new-hostname>" >&2
+        printf '%s\n' "$old"; return 0
+    fi
+    suffixes="$(awk -F'\t' 'NF >= 2 { sub(/^[^.]*\./, "", $2); print $2 }' "$TUNNEL_SITES" 2>/dev/null | sort -u)"
+    n="$(grep -c . <<<"$suffixes" || true)"
+    if [ "$n" = 1 ]; then
+        printf '%s\n' "${name}.${suffixes}"; return 0
+    fi
+    if [ "$n" = 0 ]; then
+        err "No hostname given, and none to copy the shape from."
+        echo "  The first one spells it out:  forge tunnel add <folder> ${name}.tunnel.yourdomain.com" >&2
+    else
+        err "No hostname given, and the sites mapped so far are on more than one domain."
+        echo "  Spell it out, one of:" >&2
+        sed "s/^/    forge tunnel add <folder> ${name}./" <<<"$suffixes" >&2
+    fi
+    return 1
+}
+
 tunnel_add() {
     need_login
-    local arg="" host="" ver="" abs name root relpath suffix old_host
+    local arg="" host="" ver="" abs name root relpath old_host
     while [ $# -gt 0 ]; do
         case "$1" in
             --php) ver="${2:-}"; shift 2 ;;
             *) if [ -z "$arg" ]; then arg="$1"; else host="$1"; fi; shift ;;
         esac
     done
+    # A bare `add` used to mean "this folder, under whatever domain comes
+    # first" -- and swapped a live hostname for one on another domain. Asking
+    # for the folder costs a dot (`forge tunnel add .`); guessing cost an outage.
+    [ -n "$arg" ] || {
+        err "usage: forge tunnel add <folder> [hostname] [--php <v>]"
+        echo "  This folder:  forge tunnel add ." >&2
+        exit 1
+    }
     [ -n "$ver" ] && ver="$(tunnel_require_installed "$ver")"
 
     abs="$(tunnel_target "$arg")"
@@ -1189,17 +1232,7 @@ tunnel_add() {
 
     old_host="$(awk -F'\t' -v s="$name" '$1 == s { print $2; exit }' "$TUNNEL_SITES")"
 
-    if [ -z "$host" ]; then
-        # Borrow the shape of whatever is already mapped, so only the first one
-        # has to be spelled out.
-        suffix="$(awk -F'\t' 'NR==1 { sub(/^[^.]*\./, "", $2); print $2; exit }' "$TUNNEL_SITES")"
-        [ -n "$suffix" ] || {
-            err "No hostname given, and none to copy the shape from."
-            echo "  First one spells it out:  forge tunnel add $name $name.tunnel.yourdomain.com" >&2
-            exit 1
-        }
-        host="${name}.${suffix}"
-    fi
+    host="$(tunnel_pick_host "$name" "$old_host" "$host")" || exit 1
 
     tunnel_ensure
 
@@ -1350,7 +1383,9 @@ cmd_tunnel() {
                 echo "  forge tunnel login <domain>            hand over your Cloudflare credentials,"
                 echo "                                         once per domain you publish under"
                 echo "  forge tunnel add <folder> [host] [--php <v>]"
-                echo "                                         publish at a hostname that stays"
+                echo "                                         publish at a hostname that stays; with no"
+                echo "                                         host, keeps the one it has, or copies the"
+                echo "                                         domain when all sites share one"
                 echo "  forge tunnel rm <name>                  stop publishing it"
                 echo "  forge tunnel on|off|status              the background tunnel" ;;
         *)      tunnel_quick "$@" ;;

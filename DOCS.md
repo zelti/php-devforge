@@ -358,7 +358,12 @@ forge tunnel rm my-app
 ```
 
 After the first one the hostname can be left out: `forge tunnel add other-app`
-borrows the shape of what is already mapped. Several projects can be published at
+borrows the domain of what is already mapped — only while every site shares one
+domain; with sites on two, it asks for the full hostname instead of guessing. A
+project that is already mapped keeps its hostname when `add` is run again without
+one, so that only refreshes it (a `--php` pin, say); typing a different hostname
+moves it, and `add` says so, since the old one stops answering. The folder is
+always required: `forge tunnel add .` for the one you are in. Several projects can be published at
 once, and `forge tunnel on` serves all of them over a single connection.
 
 `forge tunnel off` stops the tunnel and leaves the DNS records alone; `rm` is what

@@ -34,9 +34,10 @@ tunnel_cf() {
     echo "INF Added CNAME $h which will route to this tunnel tunnelID=5a3654a7"
 }
 EOF
-sed -n '/^cert_zone_id()/,/^tunnel_dns_by_hand() {/p' "$FORGE" | sed '$d' >> "$WORK/lib.sh"
+sed -n '/^cert_field()/,/^tunnel_dns_by_hand() {/p' "$FORGE" | sed '$d' >> "$WORK/lib.sh"
 sed -n '/^tunnel_dns_by_hand() {/,/^}/p' "$FORGE" >> "$WORK/lib.sh"
 sed -n '/^tunnel_pick_host() {/,/^}/p' "$FORGE" >> "$WORK/lib.sh"
+sed -n '/^tunnel_uuid_local() {/,/^tunnel_rm() {/p' "$FORGE" | sed '$d' >> "$WORK/lib.sh"
 
 # run <home> <expect-exit> <grep-for> <command...>
 run() {
@@ -104,5 +105,46 @@ pick "$ONE" 0 c.tunnel.one.test      ""                      c "" ""
 pick ""     1 ""                     "none to copy"          c "" ""
 pick "$TWO" 0 drhidraulica.ardolie.cl "stops answering"      drhidraulica drhidraulica.yostin.cl drhidraulica.ardolie.cl
 pick "$TWO" 0 x.yostin.cl            ""                      x "" x.yostin.cl
+
+# `forge tunnel dns`, against a fake Cloudflare API. one.test holds a record
+# in use, an orphan, another tunnel's record and an A record; two.test's
+# token is refused. The fake checks the token arrives as a header on stdin.
+cat >> "$WORK/lib.sh" <<'EOF'
+json_str() { printf '"%s"' "$1"; }
+need_login() { :; }
+curl() {
+    local hdr url; hdr="$(cat)"; url="${*: -1}"
+    case "$hdr" in "Authorization: Bearer tok-one") ;; *)
+        echo '{"success":false,"errors":[{"code":10000,"message":"Authentication error"}]}'; return 0 ;; esac
+    case "$url" in *page=1) ;; *) echo '{"success":true,"result":[]}'; return 0 ;; esac
+    printf '%s' '{"result":[{"id":"r1","name":"a.one.test","type":"CNAME","content":"5a3654a7.cfargotunnel.com","meta":{}},'
+    printf '%s' '{"id":"r2","name":"gone.one.test","type":"CNAME","content":"5a3654a7.cfargotunnel.com","comment":null},'
+    printf '%s' '{"id":"r3","name":"old.one.test","type":"CNAME","content":"99999999.cfargotunnel.com"},'
+    printf '%s' '{"id":"r4","name":"www.one.test","type":"CNAME","content":"one.test"}],'
+    echo '"success":true,"errors":[],"result_info":{"page":1,"count":4}}'
+}
+EOF
+D="$WORK/dns"; mkdir -p "$D/.cf"
+fake_tok() { printf -- '-----BEGIN ARGO TUNNEL TOKEN-----\n%s\n-----END ARGO TUNNEL TOKEN-----\n' \
+    "$(printf '{"zoneID":"%s","accountID":"a","apiToken":"%s"}' "$1" "$2" | base64 | tr -d '\n')"; }
+fake_tok id-one tok-one > "$D/.cf/cert-one.test.pem"
+fake_tok id-two tok-bad > "$D/.cf/cert-two.test.pem"
+cp "$D/.cf/cert-one.test.pem" "$D/.cf/cert.pem"
+printf 'a\ta.one.test\n' > "$D/sites"
+printf 'tunnel: x\ncredentials-file: /home/nonroot/.cloudflared/5a3654a7.json\n' > "$D/config.yml"
+dns_out="$(CLOUDFLARED_HOME="$D/.cf" TUNNEL_SITES="$D/sites" TUNNEL_CONFIG="$D/config.yml" \
+    bash -c 'source "$0"; tunnel_dns "$@"' "$WORK/lib.sh" 2>&1)"
+dns_json="$(CLOUDFLARED_HOME="$D/.cf" TUNNEL_SITES="$D/sites" TUNNEL_CONFIG="$D/config.yml" \
+    bash -c 'source "$0"; tunnel_dns --json' "$WORK/lib.sh" 2>&1)"
+check() { if grep -qE -- "$2" <<<"$1"; then echo "ok    dns: $3"; else echo "FAIL  dns: $3"; sed 's/^/      /' <<<"$1"; fails=$((fails + 1)); fi; }
+check "$dns_out" 'a\.one\.test +in use +-> a'           "mapped record is in use"
+check "$dns_out" 'gone\.one\.test +orphan'               "unmapped record is an orphan"
+check "$dns_out" 'old\.one\.test +other tunnel'          "another tunnel's record is told apart"
+if grep -q 'www.one.test' <<<"$dns_out"; then echo "FAIL  dns: non-tunnel CNAME listed"; fails=$((fails + 1)); else echo "ok    dns: non-tunnel CNAME left out"; fi
+check "$dns_out" 'could not list it: Authentication error' "a refused token is reported per zone"
+check "$dns_out" '1 orphan'                                 "orphans are counted"
+check "$dns_json" '"host":"gone.one.test","state":"orphan","site":null' "json orphan"
+check "$dns_json" '"errors":\[\{"zone":"two.test","message":"Authentication error"\}\],"orphans":1\}' "json errors and count"
+if grep -q 'tok-one' <<<"$dns_out$dns_json"; then echo "FAIL  dns: token leaked into output"; fails=$((fails + 1)); else echo "ok    dns: token stays out of the output"; fi
 
 [ "$fails" = 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }

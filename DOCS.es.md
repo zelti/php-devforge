@@ -381,7 +381,17 @@ es obligatoria: `forge tunnel add .` para la que estás. Se pueden publicar vari
 `forge tunnel on` los sirve todos por una sola conexión.
 
 `forge tunnel off` para el túnel y deja los registros DNS donde estaban; quien
-despublica uno es `rm`.
+despublica uno es `rm`. Por ahora `rm` no borra el registro DNS del sitio, y uno
+que queda responde con una página de error de Cloudflare. `forge tunnel dns`
+lista cada registro de tus dominios con login que apunta a un túnel, marcado
+**in use** (en uso), **orphan** (huérfano: apunta a este túnel y no hay nada
+publicado ahí) u **other tunnel** (de otro equipo o de una instalación
+anterior). Solo lee; los huérfanos se borran en el panel, en DNS → Records.
+Consulta la API de Cloudflare con el token que cada `forge tunnel login` obtuvo
+para su dominio, el mismo con que cloudflared crea los registros, y solo lo
+envía a api.cloudflare.com. Un login anterior a los logins por dominio no tiene
+nombre de dominio, así que no se revisa: corre `forge tunnel login <dominio>`
+una vez para incluirlo. `--json` para scripts.
 
 **Más de un dominio.** Un login de Cloudflare sirve para un solo dominio: el que
 eliges en el navegador. Haz login una vez por cada dominio en que publiques

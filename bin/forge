@@ -1372,6 +1372,10 @@ tunnel_dns() {
         exit 1
     fi
     command -v curl >/dev/null || { err "curl is needed to ask Cloudflare."; exit 1; }
+    # Without the mapping every record of this tunnel would read as an orphan
+    # -- true only if nothing was ever added, and a missing file is more often
+    # the wrong checkout. Said out loud, since `prune` will act on this list.
+    [ -s "$TUNNEL_SITES" ] || warn "Nothing is mapped in ${TUNNEL_SITES}, so every record of this tunnel shows as an orphan." >&2
     scan="$(tunnel_dns_scan)"
 
     if [ "$json" = 1 ]; then

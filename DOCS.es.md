@@ -376,18 +376,24 @@ dominio de lo que ya esté mapeado, solo mientras todos los sitios compartan uno
 con sitios en dos dominios, pide el nombre completo en vez de adivinar. Un
 proyecto ya mapeado conserva su nombre si vuelves a correr `add` sin uno, así que
 eso solo lo refresca (un `--php`, por ejemplo); escribir un nombre distinto lo
-mueve, y `add` lo avisa, porque el anterior deja de responder. La carpeta siempre
+mueve: `add` lo avisa, porque el anterior deja de responder, y borra el registro
+DNS del nombre anterior (`--keep-dns` lo conserva). La carpeta siempre
 es obligatoria: `forge tunnel add .` para la que estás. Se pueden publicar varios proyectos a la vez, y
 `forge tunnel on` los sirve todos por una sola conexión.
 
 `forge tunnel off` para el túnel y deja los registros DNS donde estaban; quien
-despublica uno es `rm`. Por ahora `rm` no borra el registro DNS del sitio, y uno
-que queda responde con una página de error de Cloudflare. `forge tunnel dns`
-lista cada registro de tus dominios con login que apunta a un túnel, marcado
+despublica uno es `rm`, y con él borra el registro DNS del sitio: uno que queda
+responde con una página de error de Cloudflare. Solo se borra un registro que
+apunta a este túnel; uno que apunta a otra parte se puso ahí para otra cosa y no
+se toca. `rm --keep-dns` lo conserva. Si Cloudflare se niega, `rm` igual
+despublica el sitio y muestra el registro que hay que borrar y un enlace a la
+página DNS del dominio.
+
+`forge tunnel dns` lista cada registro de tus dominios con login que apunta a un túnel, marcado
 **in use** (en uso), **orphan** (huérfano: apunta a este túnel y no hay nada
 publicado ahí) u **other tunnel** (de otro equipo o de una instalación
 anterior). Solo lee; los huérfanos se borran en el panel, en DNS → Records.
-Consulta la API de Cloudflare con el token que cada `forge tunnel login` obtuvo
+Tanto este comando como `rm` usan la API de Cloudflare con el token que cada `forge tunnel login` obtuvo
 para su dominio, el mismo con que cloudflared crea los registros, y solo lo
 envía a api.cloudflare.com. Un login anterior a los logins por dominio no tiene
 nombre de dominio, así que no se revisa: corre `forge tunnel login <dominio>`

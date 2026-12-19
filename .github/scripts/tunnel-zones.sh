@@ -116,7 +116,15 @@ curl() {
     local hdr url; hdr="$(cat)"; url="${*: -1}"
     case "$hdr" in "Authorization: Bearer tok-one") ;; *)
         echo '{"success":false,"errors":[{"code":10000,"message":"Authentication error"}]}'; return 0 ;; esac
-    case "$url" in *page=1) ;; *) echo '{"success":true,"result":[]}'; return 0 ;; esac
+    case "$*" in *"-X DELETE"*)
+        echo "${url##*/}" >> "$DELETED"; echo '{"success":true,"result":{"id":"x"}}'; return 0 ;; esac
+    case "$url" in
+        *name=a.one.test) echo '{"result":[{"id":"r1","name":"a.one.test","type":"CNAME","content":"5a3654a7.cfargotunnel.com"}],"success":true}'; return 0 ;;
+        *name=old.one.test) echo '{"result":[{"id":"r3","name":"old.one.test","type":"CNAME","content":"99999999.cfargotunnel.com"}],"success":true}'; return 0 ;;
+        *name=*) echo '{"result":[],"success":true}'; return 0 ;;
+        *page=1) ;;
+        *) echo '{"success":true,"result":[]}'; return 0 ;;
+    esac
     printf '%s' '{"result":[{"id":"r1","name":"a.one.test","type":"CNAME","content":"5a3654a7.cfargotunnel.com","meta":{}},'
     printf '%s' '{"id":"r2","name":"gone.one.test","type":"CNAME","content":"5a3654a7.cfargotunnel.com","comment":null},'
     printf '%s' '{"id":"r3","name":"old.one.test","type":"CNAME","content":"99999999.cfargotunnel.com"},'
@@ -146,5 +154,20 @@ check "$dns_out" '1 orphan'                                 "orphans are counted
 check "$dns_json" '"host":"gone.one.test","state":"orphan","site":null' "json orphan"
 check "$dns_json" '"errors":\[\{"zone":"two.test","message":"Authentication error"\}\],"orphans":1\}' "json errors and count"
 if grep -q 'tok-one' <<<"$dns_out$dns_json"; then echo "FAIL  dns: token leaked into output"; fails=$((fails + 1)); else echo "ok    dns: token stays out of the output"; fi
+
+# Deleting a record: only this tunnel's, and a failure says what to do by hand.
+export DELETED="$WORK/deleted"; : > "$DELETED"
+del() { CLOUDFLARED_HOME="$D/.cf" TUNNEL_SITES="$D/sites" TUNNEL_CONFIG="$D/config.yml" \
+    bash -c 'source "$0"; tunnel_dns_delete "$@"' "$WORK/lib.sh" "$@" 2>&1; }
+out="$(del a.one.test)";   check "$out" 'Deleted the DNS record for a\.one\.test' "deletes this tunnel's record"
+grep -qx r1 "$DELETED" && echo "ok    dns: DELETE went to r1" || { echo "FAIL  dns: no DELETE for r1"; fails=$((fails + 1)); }
+out="$(del old.one.test)"; check "$out" 'points at 99999999\.cfargotunnel\.com, not this tunnel; left alone' "another tunnel's record is left alone"
+grep -qx r3 "$DELETED" && { echo "FAIL  dns: deleted another tunnel's record"; fails=$((fails + 1)); } || echo "ok    dns: no DELETE for r3"
+out="$(del none.one.test)"; check "$out" 'none\.one\.test has no DNS record' "no record, nothing to do"
+out="$(del x.two.test)";   check "$out" 'Could not look up x\.two\.test.*Authentication error' "refused token is reported"
+check "$out" 'dash\.cloudflare\.com/a/two\.test/dns/records' "and the dashboard link is given"
+check "$out" 'CNAME  x\.two\.test  ->  5a3654a7\.cfargotunnel\.com' "with the record to delete"
+out="$(del x.three.test)"; check "$out" 'not under any domain you logged in to' "a host outside the logins is not tried"
+if grep -q 'tok-one' <<<"$out$(cat "$DELETED")"; then echo "FAIL  dns: token leaked"; fails=$((fails + 1)); fi
 
 [ "$fails" = 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }

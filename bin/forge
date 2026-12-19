@@ -1209,10 +1209,11 @@ tunnel_pick_host() {
 
 tunnel_add() {
     need_login
-    local arg="" host="" ver="" abs name root relpath old_host
+    local arg="" host="" ver="" abs name root relpath old_host keep_dns=0
     while [ $# -gt 0 ]; do
         case "$1" in
             --php) ver="${2:-}"; shift 2 ;;
+            --keep-dns) keep_dns=1; shift ;;
             *) if [ -z "$arg" ]; then arg="$1"; else host="$1"; fi; shift ;;
         esac
     done
@@ -1276,6 +1277,11 @@ tunnel_add() {
     else
         echo "  Start it:  forge tunnel on"
     fi
+    # Moved: the old hostname's record would be left pointing at nothing.
+    if [ -n "$old_host" ] && [ "$old_host" != "$host" ] && [ "$keep_dns" = 0 ] \
+        && ! awk -F'\t' -v h="$old_host" '$2 == h { f = 1 } END { exit !f }' "$TUNNEL_SITES"; then
+        tunnel_dns_delete "$old_host"
+    fi
     if [ "$dns_ok" = 0 ]; then
         warn "${host} is mapped, but its DNS record is not in place yet (see above)."
         exit 1
@@ -1296,15 +1302,29 @@ tunnel_uuid_local() {
     printf '%s\n' "$id"
 }
 
-# GET <path> from the Cloudflare API with a cert's token. The token goes to
-# curl on stdin, so it never shows up in `ps`.
-cf_get() {
+# <METHOD> <path> against the Cloudflare API with a cert's token. The token
+# goes to curl on stdin, so it never shows up in `ps`.
+cf_api() {
     local tok; tok="$(cert_field "$1" apiToken)"
     [ -n "$tok" ] || { echo '{"success":false,"errors":[{"message":"no API token in this login"}]}'; return 0; }
     printf 'Authorization: Bearer %s\n' "$tok" \
-        | curl -sS --max-time 20 -H @- "https://api.cloudflare.com/client/v4$2" 2>&1 \
+        | curl -sS --max-time 20 -X "$2" -H @- "https://api.cloudflare.com/client/v4$3" 2>&1 \
         || echo '{"success":false,"errors":[{"message":"could not reach api.cloudflare.com"}]}'
 }
+cf_get() { cf_api "$1" GET "$2"; }
+
+# Cloudflare's error message in an answer, or empty when it says success.
+cf_error() {
+    grep -q '"success" *: *true' <<<"$1" && return 0
+    if grep -q '"message"' <<<"$1"; then
+        grep -oE '"message" *: *"[^"]*"' <<<"$1" | head -1 | sed -E 's/.*"([^"]*)"$/\1/'
+    else
+        echo "unexpected answer from Cloudflare"
+    fi
+}
+
+# A JSON string field, the first one in the text given.
+json_field() { grep -oE "\"$1\" *: *\"[^\"]*\"" <<<"$2" | head -1 | sed -E 's/.*"([^"]*)"$/\1/'; }
 
 # Every CNAME in a zone that points at some tunnel, as "host<TAB>target".
 # Written by hand rather than through jq, which the host may not have: records
@@ -1316,16 +1336,12 @@ tunnel_dns_records() {
     [ -n "$id" ] || { echo "no zone ID in cert-${zone}.pem"; return 1; }
     while :; do
         body="$(cf_get "$cert" "/zones/${id}/dns_records?type=CNAME&per_page=100&page=${page}")"
-        if ! grep -q '"success" *: *true' <<<"$body"; then
-            grep -oE '"message" *: *"[^"]*"' <<<"$body" | head -1 | sed -E 's/.*"([^"]*)"$/\1/'
-            grep -q '"message"' <<<"$body" || echo "unexpected answer from Cloudflare"
-            return 1
-        fi
+        [ -z "$(cf_error "$body")" ] || { cf_error "$body"; return 1; }
         n="$(sed 's/{"id"/\n{"id"/g' <<<"$body" | grep -c '^{"id"' || true)"
         sed 's/{"id"/\n{"id"/g' <<<"$body" | grep '^{"id"' | while IFS= read -r rec; do
             local name content
-            name="$(grep -oE '"name" *: *"[^"]*"' <<<"$rec" | head -1 | sed -E 's/.*"([^"]*)"$/\1/')"
-            content="$(grep -oE '"content" *: *"[^"]*"' <<<"$rec" | head -1 | sed -E 's/.*"([^"]*)"$/\1/')"
+            name="$(json_field name "$rec")"
+            content="$(json_field content "$rec")"
             case "$content" in *.cfargotunnel.com) printf '%s\t%s\n' "$name" "$content" ;; esac
         done
         [ "$n" -ge 100 ] || break
@@ -1360,6 +1376,54 @@ tunnel_dns_scan() {
     done <<EOF
 $(tunnel_zones)
 EOF
+}
+
+# Deletes <host>'s CNAME -- only if it points at this tunnel. Anything else
+# there was put by someone else, for something else, and is left alone. Never
+# fails the command it runs in: when it cannot delete, it says what to delete
+# by hand, and the site is unpublished all the same.
+tunnel_dns_delete() {
+    local host="$1" zone cert id uuid body rec rec_id target
+    uuid="$(tunnel_uuid_local)"
+    zone="$(tunnel_zone_for "$host")"
+    if [ -z "$zone" ]; then
+        warn "${host} is not under any domain you logged in to, so its DNS record stays."
+        tunnel_dns_delete_by_hand "$host" "$uuid" ""; return 0
+    fi
+    command -v curl >/dev/null || { warn "curl is needed to delete ${host}'s DNS record."; tunnel_dns_delete_by_hand "$host" "$uuid" "$zone"; return 0; }
+    cert="${CLOUDFLARED_HOME}/cert-${zone}.pem"; id="$(cert_zone_id "$cert")"
+
+    body="$(cf_get "$cert" "/zones/${id}/dns_records?type=CNAME&name=${host}")"
+    if [ -n "$(cf_error "$body")" ]; then
+        warn "Could not look up ${host}'s DNS record: $(cf_error "$body")"
+        tunnel_dns_delete_by_hand "$host" "$uuid" "$zone"; return 0
+    fi
+    rec="$(sed 's/{"id"/\n{"id"/g' <<<"$body" | grep '^{"id"' | head -1)"
+    if [ -z "$rec" ]; then
+        info "${host} has no DNS record to delete."; return 0
+    fi
+    rec_id="$(json_field id "$rec")"; target="$(json_field content "$rec")"
+    if [ -z "$uuid" ] || [ "$target" != "${uuid}.cfargotunnel.com" ]; then
+        warn "${host}'s DNS record points at ${target:-something else}, not this tunnel; left alone."
+        return 0
+    fi
+
+    body="$(cf_api "$cert" DELETE "/zones/${id}/dns_records/${rec_id}")"
+    if [ -n "$(cf_error "$body")" ]; then
+        warn "Could not delete ${host}'s DNS record: $(cf_error "$body")"
+        tunnel_dns_delete_by_hand "$host" "$uuid" "$zone"; return 0
+    fi
+    info "Deleted the DNS record for ${host}"
+}
+
+tunnel_dns_delete_by_hand() {
+    local host="$1" uuid="$2" zone="$3" acct
+    echo "  Delete it by hand:  CNAME  ${host}  ->  ${uuid:-<tunnel-id>}.cfargotunnel.com"
+    if [ -n "$zone" ]; then
+        acct="$(cert_field "${CLOUDFLARED_HOME}/cert-${zone}.pem" accountID)"
+        [ -n "$acct" ] && echo "    https://dash.cloudflare.com/${acct}/${zone}/dns/records"
+    fi
+    return 0
 }
 
 tunnel_dns() {
@@ -1420,9 +1484,15 @@ tunnel_dns() {
 }
 
 tunnel_rm() {
-    local name tmp hostname
-    name="${1:-}"
-    [ -n "$name" ] || { err "usage: forge tunnel rm <name>"; exit 1; }
+    local name="" tmp hostname keep_dns=0
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --keep-dns) keep_dns=1 ;;
+            *) [ -z "$name" ] && name="$1" ;;
+        esac
+        shift
+    done
+    [ -n "$name" ] || { err "usage: forge tunnel rm <name> [--keep-dns]"; exit 1; }
     [ -f "$TUNNEL_SITES" ] || { err "Nothing is mapped."; exit 1; }
 
     grep -q "^${name}"$'\t' "$TUNNEL_SITES" || { err "'$name' is not mapped."; exit 1; }
@@ -1440,9 +1510,16 @@ tunnel_rm() {
         info "Reloading the background tunnel"
         docker compose restart cloudflared >/dev/null
     fi
-    # The DNS record is left alone on purpose: deleting it is not this command's
-    # to guess at, and a stale CNAME to a tunnel simply stops resolving.
-    warn "Its DNS record (${hostname}) still exists. Remove it in the Cloudflare dashboard if you want it gone."
+    # A record left behind answers with a Cloudflare error page, and they piled
+    # up unseen (`forge tunnel dns` lists them). Deleted only when it points at
+    # this tunnel, and only once no other site is published under it.
+    if [ "$keep_dns" = 1 ]; then
+        echo "  Its DNS record (${hostname}) stays in Cloudflare."
+    elif awk -F'\t' -v h="$hostname" '$2 == h { f = 1 } END { exit !f }' "$TUNNEL_SITES"; then
+        echo "  ${hostname} is still published by another site; its DNS record stays."
+    else
+        tunnel_dns_delete "$hostname"
+    fi
 }
 
 tunnel_status() {
@@ -1524,11 +1601,12 @@ cmd_tunnel() {
                 echo "                                         repeat the flag for more than one"
                 echo "  forge tunnel login <domain>            hand over your Cloudflare credentials,"
                 echo "                                         once per domain you publish under"
-                echo "  forge tunnel add <folder> [host] [--php <v>]"
+                echo "  forge tunnel add <folder> [host] [--php <v>] [--keep-dns]"
                 echo "                                         publish at a hostname that stays; with no"
                 echo "                                         host, keeps the one it has, or copies the"
                 echo "                                         domain when all sites share one"
-                echo "  forge tunnel rm <name>                  stop publishing it"
+                echo "  forge tunnel rm <name> [--keep-dns]     stop publishing it, and delete its DNS"
+                echo "                                         record if it points at this tunnel"
                 echo "  forge tunnel dns [--json]               this tunnel's DNS records in Cloudflare:"
                 echo "                                         in use, orphaned, or another tunnel's"
                 echo "  forge tunnel on|off|status              the background tunnel" ;;

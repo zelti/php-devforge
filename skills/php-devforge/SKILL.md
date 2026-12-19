@@ -140,11 +140,14 @@ forge tunnel rm my-app
 Always give `add` the full hostname. Left out, it keeps the project's current one
 or copies the domain only when every mapped site shares it, and errors otherwise;
 `add` with no folder prints usage and does nothing. A different hostname *moves*
-a live site — the old one stops answering — so check `forge tunnel status` first,
-and do not run `add` to see its help (use `forge tunnel --help`). `rm` does not
-delete the DNS record: `forge tunnel dns [--json]` lists the tunnel records in
-each logged-in domain as in use, orphan or another tunnel's. It only reads;
-orphans are deleted by the user in the Cloudflare dashboard.
+a live site — the old one stops answering and its DNS record is deleted — so
+check `forge tunnel status` first, and do not run `add` to see its help (use
+`forge tunnel --help`). `rm` deletes the site's DNS record too when it points at
+this tunnel (never one pointing elsewhere); `--keep-dns` on `rm` or `add` keeps
+it. Both change the user's live Cloudflare DNS, so run them only when asked.
+`forge tunnel dns [--json]` lists the tunnel records in each logged-in domain as
+in use, orphan or another tunnel's. It only reads; orphans left from before are
+deleted by the user in the Cloudflare dashboard.
 
 `status` also lists any quick tunnel currently running in another window, under
 "running now, not added" — it was never given a stable hostname, so it is not

@@ -362,17 +362,24 @@ borrows the domain of what is already mapped — only while every site shares on
 domain; with sites on two, it asks for the full hostname instead of guessing. A
 project that is already mapped keeps its hostname when `add` is run again without
 one, so that only refreshes it (a `--php` pin, say); typing a different hostname
-moves it, and `add` says so, since the old one stops answering. The folder is
+moves it: `add` says so, since the old one stops answering, and deletes the old
+hostname's DNS record (`--keep-dns` keeps it). The folder is
 always required: `forge tunnel add .` for the one you are in. Several projects can be published at
 once, and `forge tunnel on` serves all of them over a single connection.
 
 `forge tunnel off` stops the tunnel and leaves the DNS records alone; `rm` is what
-unpublishes one. `rm` does not delete the site's DNS record yet, and a record
-left behind answers with a Cloudflare error page. `forge tunnel dns` lists every
+unpublishes one, and deletes the site's DNS record with it — a record left
+behind answers with a Cloudflare error page. Only a record that points at this
+tunnel is deleted; one pointing anywhere else was put there for something else
+and is left alone. `rm --keep-dns` keeps it. Should Cloudflare refuse, `rm`
+still unpublishes the site and prints the record to delete and a link to the
+domain's DNS page.
+
+`forge tunnel dns` lists every
 record in your logged-in domains that points at a tunnel, marked **in use**,
 **orphan** (points at this tunnel, nothing published there) or **other tunnel**
 (another machine's, or an older install's). It only reads; delete orphans in
-the dashboard under DNS → Records. It asks the Cloudflare API with the token
+the dashboard under DNS → Records. Both it and `rm` use the Cloudflare API with the token
 each `forge tunnel login` was granted for its domain — the one cloudflared
 creates the records with — sent to api.cloudflare.com and nowhere else. A
 login from before per-domain logins has no domain name, so it is not looked

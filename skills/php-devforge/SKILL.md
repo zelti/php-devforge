@@ -146,8 +146,9 @@ check `forge tunnel status` first, and do not run `add` to see its help (use
 this tunnel (never one pointing elsewhere); `--keep-dns` on `rm` or `add` keeps
 it. Both change the user's live Cloudflare DNS, so run them only when asked.
 `forge tunnel dns [--json]` lists the tunnel records in each logged-in domain as
-in use, orphan or another tunnel's. It only reads; orphans left from before are
-deleted by the user in the Cloudflare dashboard.
+in use, orphan or another tunnel's. It only reads. `forge tunnel dns prune`
+deletes the orphans after asking; show the user `prune --dry-run` and never add
+`--yes` unless they said to delete those records.
 
 `status` also lists any quick tunnel currently running in another window, under
 "running now, not added" — it was never given a stable hostname, so it is not

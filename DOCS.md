@@ -378,8 +378,12 @@ domain's DNS page.
 `forge tunnel dns` lists every
 record in your logged-in domains that points at a tunnel, marked **in use**,
 **orphan** (points at this tunnel, nothing published there) or **other tunnel**
-(another machine's, or an older install's). It only reads; delete orphans in
-the dashboard under DNS → Records. Both it and `rm` use the Cloudflare API with the token
+(another machine's, or an older install's). It only reads.
+`forge tunnel dns prune` deletes the orphans: it lists them and asks first
+(`--dry-run` only lists, `--yes` skips the question). Another tunnel's records
+are never candidates, each one is checked again right before it is deleted, and
+it refuses to run from a checkout with nothing mapped, where every record would
+look like an orphan. Both it and `rm` use the Cloudflare API with the token
 each `forge tunnel login` was granted for its domain — the one cloudflared
 creates the records with — sent to api.cloudflare.com and nowhere else. A
 login from before per-domain logins has no domain name, so it is not looked

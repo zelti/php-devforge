@@ -392,7 +392,11 @@ página DNS del dominio.
 `forge tunnel dns` lista cada registro de tus dominios con login que apunta a un túnel, marcado
 **in use** (en uso), **orphan** (huérfano: apunta a este túnel y no hay nada
 publicado ahí) u **other tunnel** (de otro equipo o de una instalación
-anterior). Solo lee; los huérfanos se borran en el panel, en DNS → Records.
+anterior). Solo lee. `forge tunnel dns prune` borra los huérfanos: los lista y
+pregunta antes (`--dry-run` solo lista, `--yes` se salta la pregunta). Los
+registros de otro túnel nunca son candidatos, cada uno se vuelve a revisar justo
+antes de borrarlo, y se niega a correr desde una copia sin nada mapeado, donde
+todos los registros parecerían huérfanos.
 Tanto este comando como `rm` usan la API de Cloudflare con el token que cada `forge tunnel login` obtuvo
 para su dominio, el mismo con que cloudflared crea los registros, y solo lo
 envía a api.cloudflare.com. Un login anterior a los logins por dominio no tiene

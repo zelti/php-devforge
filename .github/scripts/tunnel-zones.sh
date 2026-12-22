@@ -120,6 +120,7 @@ curl() {
         echo "${url##*/}" >> "$DELETED"; echo '{"success":true,"result":{"id":"x"}}'; return 0 ;; esac
     case "$url" in
         *name=a.one.test) echo '{"result":[{"id":"r1","name":"a.one.test","type":"CNAME","content":"5a3654a7.cfargotunnel.com"}],"success":true}'; return 0 ;;
+        *name=gone.one.test) echo '{"result":[{"id":"r2","name":"gone.one.test","type":"CNAME","content":"5a3654a7.cfargotunnel.com"}],"success":true}'; return 0 ;;
         *name=old.one.test) echo '{"result":[{"id":"r3","name":"old.one.test","type":"CNAME","content":"99999999.cfargotunnel.com"}],"success":true}'; return 0 ;;
         *name=*) echo '{"result":[],"success":true}'; return 0 ;;
         *page=1) ;;
@@ -169,5 +170,22 @@ check "$out" 'dash\.cloudflare\.com/a/two\.test/dns/records' "and the dashboard 
 check "$out" 'CNAME  x\.two\.test  ->  5a3654a7\.cfargotunnel\.com' "with the record to delete"
 out="$(del x.three.test)"; check "$out" 'not under any domain you logged in to' "a host outside the logins is not tried"
 if grep -q 'tok-one' <<<"$out$(cat "$DELETED")"; then echo "FAIL  dns: token leaked"; fails=$((fails + 1)); fi
+
+# prune: only orphans, only after a yes, never from an empty mapping.
+prune() { CLOUDFLARED_HOME="$D/.cf" TUNNEL_SITES="$D/sites" TUNNEL_CONFIG="$D/config.yml" \
+    bash -c 'source "$0"; tunnel_dns_prune "$@"' "$WORK/lib.sh" "$@" 2>&1 </dev/null; }
+: > "$DELETED"
+out="$(prune --dry-run)"; check "$out" '^  gone\.one\.test$' "dry run lists the orphan"
+[ ! -s "$DELETED" ] && echo "ok    prune: dry run deletes nothing" || { echo "FAIL  prune: dry run deleted"; fails=$((fails + 1)); }
+if grep -qE 'a\.one\.test|old\.one\.test' <<<"$out"; then echo "FAIL  prune: lists more than orphans"; fails=$((fails + 1)); else echo "ok    prune: in-use and other-tunnel records are not candidates"; fi
+out="$(prune || true)"; check "$out" 'Not deleting without a confirmation' "no terminal, no --yes: refuses"
+[ ! -s "$DELETED" ] && echo "ok    prune: refusal deletes nothing" || { echo "FAIL  prune: deleted without confirmation"; fails=$((fails + 1)); }
+out="$(prune --yes)"; check "$out" 'Deleted the DNS record for gone\.one\.test' "--yes deletes the orphan"
+[ "$(cat "$DELETED")" = r2 ] && echo "ok    prune: only r2 deleted" || { echo "FAIL  prune: deleted $(tr '\n' ' ' < "$DELETED")"; fails=$((fails + 1)); }
+check "$out" 'two\.test: could not list it' "a zone it cannot list is reported"
+: > "$DELETED"; mv "$D/sites" "$D/sites.bak"; : > "$D/sites"
+out="$(prune --yes || true)"; check "$out" 'Not pruning from an empty mapping' "empty mapping: refuses"
+[ ! -s "$DELETED" ] && echo "ok    prune: empty mapping deletes nothing" || { echo "FAIL  prune: deleted with empty mapping"; fails=$((fails + 1)); }
+mv "$D/sites.bak" "$D/sites"
 
 [ "$fails" = 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }

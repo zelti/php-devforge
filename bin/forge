@@ -1426,8 +1426,61 @@ tunnel_dns_delete_by_hand() {
     return 0
 }
 
+# Deletes the orphans `forge tunnel dns` lists: records pointing at this
+# tunnel that no site uses. Another tunnel's records are never candidates.
+# Asks first; --yes skips the question, --dry-run only lists. Without a
+# terminal to ask on and without --yes it refuses, so a script or an agent
+# cannot delete by accident.
+tunnel_dns_prune() {
+    local yes=0 dry=0 scan orphans n zone host state site answer
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --yes|-y)  yes=1 ;;
+            --dry-run) dry=1 ;;
+            *) err "usage: forge tunnel dns prune [--dry-run] [--yes]"; exit 1 ;;
+        esac
+        shift
+    done
+    need_login
+    command -v curl >/dev/null || { err "curl is needed to ask Cloudflare."; exit 1; }
+    if [ ! -s "$TUNNEL_SITES" ]; then
+        err "Nothing is mapped in ${TUNNEL_SITES}, so every record of this tunnel would count as an orphan."
+        echo "  Not pruning from an empty mapping. Run it from the checkout that publishes your sites." >&2
+        exit 1
+    fi
+    scan="$(tunnel_dns_scan)"
+    while IFS=$'\t' read -r zone host state site; do
+        [ "$state" = error ] && warn "${zone}: could not list it: ${site}"
+    done <<<"$scan"
+    orphans="$(awk -F'\t' '$3 == "orphan" { print $2 }' <<<"$scan")"
+    n="$(grep -c . <<<"$orphans" || true)"
+    if [ "$n" = 0 ]; then info "No orphans."; return 0; fi
+
+    echo "Orphaned DNS records (point at this tunnel, nothing uses them):"
+    sed 's/^/  /' <<<"$orphans"
+    [ "$dry" = 1 ] && return 0
+    if [ "$yes" = 0 ]; then
+        if [ ! -t 0 ]; then
+            err "Not deleting without a confirmation. Run it in a terminal, or add --yes."
+            exit 1
+        fi
+        read -r -p "Delete these ${n} record(s)? [y/N] " answer
+        case "$answer" in y|Y|yes|s|S|si|sí) ;; *) echo "Nothing deleted."; return 0 ;; esac
+    fi
+    # tunnel_dns_delete looks each one up again and deletes only if it still
+    # points at this tunnel -- whatever changed since the listing wins.
+    while IFS= read -r host; do
+        [ -n "$host" ] || continue
+        if awk -F'\t' -v h="$host" '$2 == h { f = 1 } END { exit !f }' "$TUNNEL_SITES"; then
+            echo "  ${host} was published meanwhile; left alone."; continue
+        fi
+        tunnel_dns_delete "$host"
+    done <<<"$orphans"
+}
+
 tunnel_dns() {
     local json=0 scan zone host state site last="" orphans=0 first=1
+    [ "${1:-}" = prune ] && { shift; tunnel_dns_prune "$@"; return; }
     [ "${1:-}" = --json ] && json=1
     need_login
     if [ -z "$(tunnel_zones)" ]; then
@@ -1479,7 +1532,7 @@ tunnel_dns() {
         info "No orphans."
     else
         warn "${orphans} orphan(s): records that answer with a Cloudflare error page."
-        echo "  Delete them in the Cloudflare dashboard, under DNS > Records."
+        echo "  Delete them:  forge tunnel dns prune"
     fi
 }
 
@@ -1609,6 +1662,8 @@ cmd_tunnel() {
                 echo "                                         record if it points at this tunnel"
                 echo "  forge tunnel dns [--json]               this tunnel's DNS records in Cloudflare:"
                 echo "                                         in use, orphaned, or another tunnel's"
+                echo "  forge tunnel dns prune [--dry-run] [--yes]"
+                echo "                                         delete the orphans, after asking"
                 echo "  forge tunnel on|off|status              the background tunnel" ;;
         *)      tunnel_quick "$@" ;;
     esac

@@ -138,6 +138,13 @@ if not path_only and host:match("^[%w%.%-]+$") and not host:find("%.%.") then
     local alias = BASE .. "/.tunnel/" .. host
     if is_dir(alias) then
         tunnel_docroot = alias
+        -- `forge tunnel add --protect`: the server config asks for Basic auth
+        -- when this names a realm. Only on the tunnel branch.
+        local m = io.open(alias .. ".auth", "r")
+        if m then
+            m:close()
+            ngx.var.forge_auth = "forge"
+        end
         -- The local name the app knows itself by, for tunnel-prepend.php to
         -- rewrite from. Same source and same guard as the Apache side: the SNI
         -- forge has cloudflared present (originServerName), believed only

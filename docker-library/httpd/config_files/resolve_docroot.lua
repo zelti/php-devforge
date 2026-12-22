@@ -139,6 +139,14 @@ function silly_mapper(r)
     if not path_only and safe_host(host) then
         local alias = docroot .. "/.tunnel/" .. host
         if is_dir(alias) then
+            -- `forge tunnel add --protect` drops <host>.auth next to the alias.
+            -- devlocal-common.conf turns this into Basic auth. Only here, on
+            -- the tunnel branch: the same site under DEV_DOMAIN stays open.
+            local f = io.open(alias .. ".auth", "r")
+            if f then
+                f:close()
+                r.subprocess_env["FORGE_TUNNEL_AUTH"] = "1"
+            end
             r:set_document_root(alias)
             return apache2.DECLINED
         end

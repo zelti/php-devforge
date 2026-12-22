@@ -411,8 +411,41 @@ crea el registro DNS, y muestra el CNAME para crearlo a mano. Antes dejaba que
 Cloudflare le pegara el dominio equivocado (`app.otro.com.tudominio.com`) y
 decía que todo estaba bien. Un login de antes de esta versión sigue sirviendo
 para su dominio; `forge tunnel login esedominio.com` le pone nombre, y desde ahí
-los nombres fuera de todo dominio conocido se rechazan de entrada. `rm` sigue
-dejando el registro DNS: cloudflared no tiene un comando para borrarlo.
+los nombres fuera de todo dominio conocido se rechazan de entrada.
+
+**Con contraseña.** Un sitio agregado con `--protect` pide usuario y contraseña
+(la ventana de Basic auth del propio navegador) solo en su nombre del túnel; el
+mismo sitio bajo el dominio local sigue abierto para el navegador de este
+equipo. Una sola contraseña para todos los sitios protegidos, que se configura
+una vez; quien publica (tú, un script, un agente) solo pide `--protect` y nunca
+la maneja:
+
+```bash
+forge tunnel auth set --basic tu-usuario  # pide la contraseña dos veces; 12 caracteres o más
+forge tunnel add mi-app mi-app.tudominio.com --protect
+forge tunnel status                       # [password] junto a los protegidos
+forge tunnel auth status | off
+```
+
+La contraseña se lee de la terminal (o de la primera línea de stdin), nunca de
+un argumento, y solo se guarda su hash bcrypt, en `custom/cloudflared/htpasswd`.
+`add --protect` le pide el sitio al servidor web local tal como lo hará el túnel,
+y solo publica si recibe de vuelta la petición de contraseña: una imagen web
+anterior a esta función lo serviría abierto, así que se rechaza (`docker compose pull apachedev && forge start`, o
+`nginxdev`).
+Sin el archivo de contraseña, un sitio protegido responde un error, nunca la
+página; `auth off` se niega mientras algún sitio la use. Volver a correr `add`
+sin `--protect` deja el sitio abierto, y lo avisa. La revisión ocurre en tu
+equipo, así que los intentos fallidos llegan a él: usa una contraseña larga.
+Una app que lee su propio header `Authorization` (una API con tokens bearer)
+recibe el de Basic en su lugar; navegar el sitio no se ve afectado. Funciona
+igual con Apache y con nginx.
+
+Un dominio propio funciona como cualquier otro: `forge tunnel login cliente.com`
+y luego `t72.cliente.com`. Usa un solo nivel bajo el dominio (el certificado
+gratuito de Cloudflare no cubre `t72.prueba.cliente.com`) y revisa el dominio de
+la cookie de sesión del sitio en producción: una puesta para `.cliente.com`
+también se envía al preview de tu equipo.
 
 ### 🔎 Por qué tu app no necesita ningún cambio
 

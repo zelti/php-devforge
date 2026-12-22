@@ -709,6 +709,10 @@ TUNNEL_DIR="custom/cloudflared"
 TUNNEL_CONFIG="$TUNNEL_DIR/config.yml"
 TUNNEL_SITES="$TUNNEL_DIR/sites"
 TUNNEL_IMAGE="cloudflare/cloudflared:latest"
+# `forge tunnel auth set` writes it; mounted read-only into the web server at
+# /etc/forge-tunnel/htpasswd. A bcrypt hash, never the password.
+TUNNEL_HTPASSWD="$TUNNEL_DIR/htpasswd"
+WEB_IMAGE="ghcr.io/zelti/php-devforge/apache:dev"
 CLOUDFLARED_HOME="${HOME}/.cloudflared"
 
 dev_domain() { sed -ne 's/^DEV_DOMAIN=//p' .env 2>/dev/null; }
@@ -1209,11 +1213,12 @@ tunnel_pick_host() {
 
 tunnel_add() {
     need_login
-    local arg="" host="" ver="" abs name root relpath old_host keep_dns=0
+    local arg="" host="" ver="" abs name root relpath old_host keep_dns=0 protect=0
     while [ $# -gt 0 ]; do
         case "$1" in
             --php) ver="${2:-}"; shift 2 ;;
             --keep-dns) keep_dns=1; shift ;;
+            --protect) protect=1; shift ;;
             *) if [ -z "$arg" ]; then arg="$1"; else host="$1"; fi; shift ;;
         esac
     done
@@ -1221,11 +1226,14 @@ tunnel_add() {
     # first" -- and swapped a live hostname for one on another domain. Asking
     # for the folder costs a dot (`forge tunnel add .`); guessing cost an outage.
     [ -n "$arg" ] || {
-        err "usage: forge tunnel add <folder> [hostname] [--php <v>]"
+        err "usage: forge tunnel add <folder> [hostname] [--php <v>] [--protect]"
         echo "  This folder:  forge tunnel add ." >&2
         exit 1
     }
     [ -n "$ver" ] && ver="$(tunnel_require_installed "$ver")"
+    # Checked before anything is published: --protect with nothing to check
+    # the password against must not end in an open site.
+    [ "$protect" = 1 ] && tunnel_protect_ready
 
     abs="$(tunnel_target "$arg")"
     name="$(tunnel_name "$abs")"
@@ -1248,9 +1256,24 @@ tunnel_add() {
 
     mkdir -p "$(tunnel_dir)"
     if [ -n "$old_host" ] && [ "$old_host" != "$host" ]; then
-        rm -f "$(tunnel_dir)/${old_host}" "$(tunnel_dir)/${old_host}.php"
+        rm -f "$(tunnel_dir)/${old_host}" "$(tunnel_dir)/${old_host}.php" "$(tunnel_dir)/${old_host}.auth"
+    fi
+    # The marker goes down before the alias, so the web server never serves
+    # this host without it. Without --protect it is removed: each `add` fixes
+    # the whole state, the same rule as --php below.
+    if [ "$protect" = 1 ]; then
+        : > "$(tunnel_dir)/${host}.auth"
+    elif [ -f "$(tunnel_dir)/${host}.auth" ]; then
+        rm -f "$(tunnel_dir)/${host}.auth"
+        warn "${host} was password-protected; this add leaves it open. Add --protect to keep it."
     fi
     ln -sfn "../${relpath}" "$(tunnel_dir)/${host}"
+    # Proven, not assumed: an older web image ignores the marker and would
+    # serve the site open. Checked locally before cloudflared is told about it.
+    if [ "$protect" = 1 ] && ! tunnel_protect_verify "$host"; then
+        rm -f "$(tunnel_dir)/${host}" "$(tunnel_dir)/${host}.auth"
+        exit 1
+    fi
     # Each `add` fixes the whole state as typed this time -- so a version
     # pinned before and not repeated now is dropped, not kept by accident.
     if [ -n "$ver" ]; then
@@ -1536,6 +1559,113 @@ tunnel_dns() {
     fi
 }
 
+# ── Password-protected tunnels ──
+#
+# `forge tunnel add --protect` puts Basic auth in front of a site, on its
+# tunnel hostname only: the web server asks for it when the host is a .tunnel/
+# alias with a <host>.auth marker, so the same site under DEV_DOMAIN stays
+# open for the browser on this machine. One user and password for every
+# protected site, set once with `forge tunnel auth set`; whoever publishes
+# (an agent, a script) only asks for --protect and never handles the password.
+
+tunnel_auth_user() { [ -f "$TUNNEL_HTPASSWD" ] && cut -d: -f1 "$TUNNEL_HTPASSWD" | head -1; return 0; }
+
+# Sites added with --protect, by hostname.
+tunnel_protected() {
+    local name hostname
+    [ -f "$TUNNEL_SITES" ] || return 0
+    while IFS=$'\t' read -r name hostname; do
+        [ -n "${hostname:-}" ] && [ -f "$(tunnel_dir)/${hostname}.auth" ] && printf '%s\n' "$hostname"
+    done < "$TUNNEL_SITES"
+    return 0
+}
+
+tunnel_auth() {
+    case "${1:-status}" in
+        set)    shift; tunnel_auth_set "$@" ;;
+        status) local u; u="$(tunnel_auth_user)"
+                if [ -n "$u" ]; then echo "  user: ${u}"; else echo "  no password set   (forge tunnel auth set --basic <user>)"; fi
+                local p; p="$(tunnel_protected)"
+                if [ -n "$p" ]; then echo "  protected:"; sed 's/^/    https:\/\//' <<<"$p"; fi ;;
+        off)    local p; p="$(tunnel_protected)"
+                if [ -n "$p" ]; then
+                    err "These sites ask for it, and would answer 500 without it:"
+                    sed 's/^/    /' <<<"$p" >&2
+                    echo "  Remove them, or add them again without --protect, first." >&2
+                    exit 1
+                fi
+                rm -f "$TUNNEL_HTPASSWD"; info "Password removed" ;;
+        *)      err "usage: forge tunnel auth set --basic <user> | status | off"; exit 1 ;;
+    esac
+}
+
+# The password is read from the terminal (twice, not echoed) or, without one,
+# from the first line of stdin -- never from an argument, where it would land
+# in the shell history and in `ps`. Hashed with bcrypt by htpasswd, in the
+# web image, which already has it; changing it applies to every protected
+# site at once, with no restart.
+tunnel_auth_set() {
+    local user="" pw pw2 line
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --basic) user="${2:-}"; shift 2 ;;
+            *) err "usage: forge tunnel auth set --basic <user>"; exit 1 ;;
+        esac
+    done
+    [ -n "$user" ] || { err "usage: forge tunnel auth set --basic <user>"; exit 1; }
+    [[ "$user" =~ ^[A-Za-z0-9._-]+$ ]] || { err "The user may only have letters, digits, dot, dash and underscore."; exit 1; }
+    if [ -t 0 ]; then
+        read -r -s -p "Password for ${user}: " pw; echo
+        read -r -s -p "Again: " pw2; echo
+        [ "$pw" = "$pw2" ] || { err "They do not match."; exit 1; }
+    else
+        IFS= read -r pw || true
+    fi
+    [ "${#pw}" -ge 12 ] || { err "At least 12 characters: it is the only thing between the site and anyone with its address."; exit 1; }
+    line="$(printf '%s\n' "$pw" | docker run --rm -i --entrypoint htpasswd "$WEB_IMAGE" -niB -C 10 "$user" 2>/dev/null | head -1)"
+    case "$line" in "${user}:\$2"*) ;; *) err "Could not hash the password (docker run ${WEB_IMAGE} htpasswd)."; exit 1 ;; esac
+    mkdir -p "$TUNNEL_DIR"
+    printf '%s\n' "$line" > "$TUNNEL_HTPASSWD"
+    # Read by the web server's own user inside the container; it is a hash.
+    chmod 644 "$TUNNEL_HTPASSWD"
+    info "Password set for ${user}"
+    echo "  Publish behind it:  forge tunnel add <folder> <hostname> --protect"
+}
+
+tunnel_protect_ready() {
+    [ -s "$TUNNEL_HTPASSWD" ] || {
+        err "--protect needs a password first:  forge tunnel auth set --basic <user>"
+        exit 1
+    }
+    command -v curl >/dev/null || { err "--protect checks itself with curl, which is not installed."; exit 1; }
+    docker ps --format '{{.Names}}' | grep -qx "$(web_container)" || {
+        err "The web server is not running, so --protect cannot be checked:  forge start"
+        exit 1
+    }
+}
+
+# Asks the local web server for <host> the way cloudflared will, and wants a
+# 401 back. A web server started before the htpasswd mount existed answers
+# 500: recreated once, then asked again.
+tunnel_protect_verify() {
+    local host="$1" web code i
+    web="$(web_container)"
+    if ! docker exec "$web" test -f /etc/forge-tunnel/htpasswd 2>/dev/null; then
+        info "Recreating ${web} to give it the password file"
+        docker compose up -d "$web" >/dev/null 2>&1
+    fi
+    for i in 1 2 3 4 5 6 7 8 9 10; do
+        code="$(curl -sk -o /dev/null -w '%{http_code}' --max-time 5 \
+            --resolve "${host}:443:127.0.0.1" "https://${host}/" 2>/dev/null || true)"
+        case "$code" in 000|502|503) sleep 2 ;; *) break ;; esac
+    done
+    [ "$code" = 401 ] && return 0
+    err "${host} answered ${code:-nothing} instead of asking for the password, so it is not published."
+    echo "  The web server image is probably older than --protect. Refresh it:" >&2
+    echo "    docker compose pull ${web} && forge start" >&2
+    return 1
+}
+
 tunnel_rm() {
     local name="" tmp hostname keep_dns=0
     while [ $# -gt 0 ]; do
@@ -1555,7 +1685,7 @@ tunnel_rm() {
     grep -v "^${name}"$'\t' "$TUNNEL_SITES" > "$tmp" || true
     mv "$tmp" "$TUNNEL_SITES"
 
-    rm -f "$(tunnel_dir)/${hostname}" "$(tunnel_dir)/${hostname}.php"
+    rm -f "$(tunnel_dir)/${hostname}" "$(tunnel_dir)/${hostname}.php" "$(tunnel_dir)/${hostname}.auth"
 
     tunnel_write_config
     info "Removed $name"
@@ -1584,6 +1714,7 @@ tunnel_status() {
             if [ -f "$(tunnel_dir)/${hostname}.php" ]; then
                 ver=" (PHP $(pretty <<<"$(cat "$(tunnel_dir)/${hostname}.php")"))"
             fi
+            [ -f "$(tunnel_dir)/${hostname}.auth" ] && ver="${ver} [password]"
             printf '  https://%-40s -> %s%s\n' "$hostname" "$name" "$ver"
         done < "$TUNNEL_SITES"
     else
@@ -1646,6 +1777,7 @@ cmd_tunnel() {
         off)    cmd_profile off tunnel ;;
         status) if [ "${2:-}" = --json ]; then tunnel_status_json; else tunnel_status; fi ;;
         dns)    shift; tunnel_dns "$@" ;;
+        auth)   shift; tunnel_auth "$@" ;;
         -h|--help)
                 echo "  forge tunnel [folder] [--php <v>]      a throwaway public URL, no account needed"
                 echo "                                         (no folder: uses where you are standing)"
@@ -1654,10 +1786,12 @@ cmd_tunnel() {
                 echo "                                         repeat the flag for more than one"
                 echo "  forge tunnel login <domain>            hand over your Cloudflare credentials,"
                 echo "                                         once per domain you publish under"
-                echo "  forge tunnel add <folder> [host] [--php <v>] [--keep-dns]"
+                echo "  forge tunnel add <folder> [host] [--php <v>] [--keep-dns] [--protect]"
                 echo "                                         publish at a hostname that stays; with no"
                 echo "                                         host, keeps the one it has, or copies the"
                 echo "                                         domain when all sites share one"
+                echo "  forge tunnel auth set --basic <user>    the password --protect asks for (once)"
+                echo "  forge tunnel auth status|off"
                 echo "  forge tunnel rm <name> [--keep-dns]     stop publishing it, and delete its DNS"
                 echo "                                         record if it points at this tunnel"
                 echo "  forge tunnel dns [--json]               this tunnel's DNS records in Cloudflare:"
@@ -1909,8 +2043,9 @@ tunnel_status_json() {
         while IFS=$'\t' read -r name hostname; do
             [ -n "${name:-}" ] || continue
             [ "$first" = 1 ] || printf ','; first=0
-            printf '{"name":%s,"url":%s,"php":%s}' "$(json_str "$name")" "$(json_str "https://$hostname")" \
-                "$( [ -f "$(tunnel_dir)/${hostname}.php" ] && json_str "$(pretty <<<"$(cat "$(tunnel_dir)/${hostname}.php")")" || printf null)"
+            printf '{"name":%s,"url":%s,"php":%s,"protected":%s}' "$(json_str "$name")" "$(json_str "https://$hostname")" \
+                "$( [ -f "$(tunnel_dir)/${hostname}.php" ] && json_str "$(pretty <<<"$(cat "$(tunnel_dir)/${hostname}.php")")" || printf null)" \
+                "$(json_bool test -f "$(tunnel_dir)/${hostname}.auth")"
         done < "$TUNNEL_SITES"
         keep="$(awk -F'\t' '{print $2}' "$TUNNEL_SITES")"
     fi

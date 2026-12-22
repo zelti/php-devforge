@@ -18,8 +18,15 @@ set $fc_mode "${NGINX_FRONT_CONTROLLER}";
 # The local name behind a tunnel request, filled by the Lua; empty otherwise.
 # Handed to PHP as FORGE_TUNNEL_ORIGIN for tunnel-prepend.php.
 set $tunnel_origin "";
+# "off", or the realm when the Lua finds a tunnel host added with --protect
+# (a <host>.auth marker next to its .tunnel/ alias). auth_basic runs in the
+# access phase, after the Lua. A missing htpasswd is a 500, never an open site.
+set $forge_auth "off";
 
 rewrite_by_lua_file /etc/nginx/lua/resolve_docroot.lua;
+
+auth_basic $forge_auth;
+auth_basic_user_file /etc/forge-tunnel/htpasswd;
 
 root $docroot;
 index index.php index.html;

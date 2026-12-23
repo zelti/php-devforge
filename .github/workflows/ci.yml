@@ -938,14 +938,22 @@ jobs:
           rm "$G/app/no_test.go"
 
           # -p still means PHP, and outside the Go folder nothing changed.
-          (cd "$G/app" && forge run -p 8.4 php -r 'echo PHP_VERSION;') | grep -q '^8\.4'
+          (cd "$G/app" && forge run -p 8.4 -C projects/my-app php -r 'echo PHP_VERSION;') | grep -q '^8\.4'
           DIR="$(grep '^PROJECTS_DIR=' .env | cut -d= -f2-)"
           test "$(cd "$DIR/projects/my-app" && forge run pwd)" = "/home/php-devforge/public_html/projects/my-app"
           if forge run --go -p 8.4 pwd 2>/dev/null; then echo "took --go and -p together"; exit 1; fi
 
           forge status --json | grep -q "\"go\":{\"on\":true,\"dir\":\"$G\"}"
+          # Refused: inside the PHP projects, or with characters .env cannot hold.
+          if forge go on "$DIR" 2>/dev/null; then echo "took the PHP projects folder"; exit 1; fi
+          mkdir -p "$RUNNER_TEMP/with space"
+          if forge go on "$RUNNER_TEMP/with space" 2>/dev/null; then echo "took a path with a space"; exit 1; fi
+          grep -q "^GO_PROJECTS_DIR=$G$" .env
+
           forge go off
           grep -q '^COMPOSE_PROFILES=.*go' .env && { echo "go still on"; exit 1; }
+          if docker ps --format '{{.Names}}' | grep -qx godev; then echo "godev still running"; exit 1; fi
+          forge status --json | grep -q '"go":{"on":false'
           if (cd "$G/app" && forge run --go pwd 2>/dev/null); then echo "ran with go off"; exit 1; fi
           echo "forge go ok"
 

@@ -151,8 +151,12 @@ migrate_env() {
     printf '%s\n' "$rebuilt" > .env
 
     [ -n "$missing" ] || return 0
-    warn ".env was written by ${stamp:-a version before the stamp existed}; this is $target."
-    echo "    Added, with the default from .env.example:"
-    for key in $missing; do echo "      $key"; done
-    echo "    Your own values are untouched. The previous file is .env.backup"
+    # stderr: this can run in front of `forge status --json`, whose stdout a
+    # program parses.
+    {
+        warn ".env was written by ${stamp:-a version before the stamp existed}; this is $target."
+        echo "    Added, with the default from .env.example:"
+        for key in $missing; do echo "      $key"; done
+        echo "    Your own values are untouched. The previous file is .env.backup"
+    } >&2
 }

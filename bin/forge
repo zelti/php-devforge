@@ -366,8 +366,10 @@ go_wd() { # host dir -> the same dir, resolved; 1 when Go is off or it is outsid
     esac
 }
 
+go_on() { is_on go && [ -n "$(go_dir)" ]; }
+
 need_go() {
-    is_on go && [ -n "$(go_dir)" ] && return 0
+    go_on && return 0
     err "Go is off."
     echo "  Turn it on:  forge go on <folder with your Go projects>" >&2
     exit 1
@@ -400,11 +402,11 @@ cmd_go() {
     need_env
     case "${1:-status}" in
         status)
-            if is_on go && [ -n "$(go_dir)" ]; then
+            if go_on; then
                 echo "  go:      ON"
                 echo "  folder:  $(go_dir)"
                 if grep -qx godev <<<"$(docker ps --format '{{.Names}}' 2>/dev/null)"; then
-                    echo "  version: $(docker exec godev go env GOVERSION 2>/dev/null)"
+                    echo "  version: $(docker exec godev go env GOVERSION 2>/dev/null || echo '?')"
                 else
                     echo "  godev is not running  (forge start)"
                 fi
@@ -419,12 +421,25 @@ cmd_go() {
                 echo "  e.g.  forge go on ~/Projects/go" >&2; exit 1; }
             case "$dir" in /*) ;; *) dir="$INVOCATION_DIR/$dir" ;; esac
             abs="$(cd "$dir" 2>/dev/null && pwd -P)" || { err "No such folder: $dir"; exit 1; }
+            # .env is read as shell by compose and the installer: a space or a
+            # quote in the value breaks every command, not just this one.
+            case "$abs" in
+                *[!A-Za-z0-9._/+@-]*)
+                    err "The Go folder's path can only have letters, digits and . _ - + @ /"
+                    echo "  $abs" >&2; exit 1 ;;
+            esac
             # Mounted at its own path inside the container, so it must not land
             # on top of what the image needs.
             case "$abs" in
-                /|/bin|/bin/*|/boot*|/dev*|/etc|/etc/*|/lib*|/opt|/proc*|/root|/run*|/sbin*|/srv|/sys*|/tmp|/usr|/usr/*|/var|/var/*|/go-cache*|/caroot*|/home)
+                /|/bin|/bin/*|/boot*|/dev*|/etc|/etc/*|/lib*|/opt|/proc*|/root|/root/*|/run*|/sbin*|/srv|/sys*|/tmp|/usr|/usr/*|/var|/var/*|/go-cache*|/caroot*|/home|/home/devforge|/home/devforge/*)
                     err "$abs cannot be the Go folder: it would cover part of the container."; exit 1 ;;
             esac
+            # Overlapping the PHP projects would send every forge run there to Go.
+            local php_root; php_root="$(cd "$(projects_dir)" 2>/dev/null && pwd -P)" || php_root=""
+            if [ -n "$php_root" ]; then
+                case "$abs/" in "$php_root"/*) err "$abs is inside your PHP projects folder; Go needs its own."; exit 1 ;; esac
+                case "$php_root/" in "$abs"/*) err "$abs holds your PHP projects folder; Go needs its own."; exit 1 ;; esac
+            fi
             if grep -q '^GO_PROJECTS_DIR=' .env; then
                 sed -i "s|^GO_PROJECTS_DIR=.*|GO_PROJECTS_DIR=${abs}|" .env
             else
@@ -2046,7 +2061,7 @@ status_json() {
     printf '"profiles":%s,' "$(enabled_profiles | json_list)"
     printf '"services":%s,' "$(status_services_json)"
     printf '"tunnel":{"on":%s},' "$(json_bool is_on tunnel)"
-    printf '"go":{"on":%s,"dir":%s},' "$(json_bool is_on go)" "$(json_str "$(go_dir)")"
+    printf '"go":{"on":%s,"dir":%s},' "$(json_bool go_on)" "$(json_str "$(go_dir)")"
     printf '"containers":['
     local first=1 svc state
     while IFS=$'\t' read -r svc state; do

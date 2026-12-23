@@ -57,6 +57,9 @@ services:
       - dataphp-devforge:/home/php-devforge:ro
       - ./certificates:/etc/apache2/ssl/:ro
       - ${PROJECTS_DIR:-/home/php-devforge/public_html}:/home/php-devforge/public_html
+      # `forge tunnel auth set` writes the htpasswd here; a site added with
+      # --protect asks for it, and only through the tunnel.
+      - ./custom/cloudflared:/etc/forge-tunnel:ro
     container_name: apachedev
     hostname: ${USERNAME}-apachedev
     environment:
@@ -116,6 +119,7 @@ services:
       - dataphp-devforge:/home/php-devforge:ro
       - ./certificates:/etc/nginx/ssl/:ro
       - ${PROJECTS_DIR:-/home/php-devforge/public_html}:/home/php-devforge/public_html
+      - ./custom/cloudflared:/etc/forge-tunnel:ro
     environment:
       - DEV_DOMAIN=${DEV_DOMAIN}
       - PHP_VERSION=${PHP_VERSION}

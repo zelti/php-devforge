@@ -137,6 +137,16 @@ forge tunnel status | off
 forge tunnel rm my-app
 ```
 
+Behind a password: `forge tunnel add my-app my-app.you.com --protect` asks for a
+user and password on the tunnel hostname only (the local name stays open, for
+you to check in the browser). The password is set once by the user with
+`forge tunnel auth set --basic <user>`; never run that yourself, never read or
+print `custom/cloudflared/htpasswd`, and never ask the user for the password.
+If `--protect` says no password is set, tell the user to run `auth set`. Data
+from a real customer database belongs behind `--protect`. `forge tunnel status
+--json` has `"protected"` per site. Running `add` again without `--protect`
+leaves a protected site open — keep the flag on every `add` of that site.
+
 Always give `add` the full hostname. Left out, it keeps the project's current one
 or copies the domain only when every mapped site shares it, and errors otherwise;
 `add` with no folder prints usage and does nothing. A different hostname *moves*

@@ -975,6 +975,33 @@ jobs:
           . .github/scripts/serve.sh
           tunnel_rewrites
 
+      # forge tunnel add --protect: Basic auth on the tunnel hostname only. The
+      # same site under the dev domain has to stay open for the local browser.
+      - name: a protected tunnel host asks for the password, the local name does not
+        run: |
+          DIR="$(grep '^PROJECTS_DIR=' .env | cut -d= -f2-)"
+          printf 'correct-horse-battery\n' | ./bin/forge tunnel auth set --basic ci
+          grep -q '^ci:\$2y\$10\$' custom/cloudflared/htpasswd
+          mkdir -p "$DIR/.tunnel"
+          ln -sfn ../sites/welcome "$DIR/.tunnel/ci-protect.example.com"
+          ln -sfn ../sites/welcome "$DIR/.tunnel/ci-open.example.com"
+          : > "$DIR/.tunnel/ci-protect.example.com.auth"
+          probe() { curl -sk -o /dev/null -w '%{http_code}' --resolve "$1:443:127.0.0.1" "${@:2}" "https://$1/"; }
+          fails=0
+          check() { if [ "$2" = "$3" ]; then echo "ok    $1"; else echo "FAIL  $1: got $2, wanted $3"; fails=1; fi; }
+          check "no password"        "$(probe ci-protect.example.com)" 401
+          check "wrong password"     "$(probe ci-protect.example.com -u ci:wrong-password-x)" 401
+          check "right password"     "$(probe ci-protect.example.com -u ci:correct-horse-battery)" 200
+          check "upper-case host"    "$(probe CI-PROTECT.EXAMPLE.COM)" 401
+          check "a .php path"        "$(curl -sk -o /dev/null -w '%{http_code}' --resolve ci-protect.example.com:443:127.0.0.1 https://ci-protect.example.com/index.php)" 401
+          check "unprotected tunnel" "$(probe ci-open.example.com)" 200
+          check "same site, locally" "$(probe welcome--sites.phpforge.dev)" 200
+          ./bin/forge tunnel auth status | grep -q 'user: ci'
+          rm -f "$DIR/.tunnel/ci-protect.example.com" "$DIR/.tunnel/ci-protect.example.com.auth" "$DIR/.tunnel/ci-open.example.com"
+          ./bin/forge tunnel auth off
+          test ! -e custom/cloudflared/htpasswd
+          exit "$fails"
+
       - name: hidden .php files are not served
         run: |
           DIR="$(grep '^PROJECTS_DIR=' .env | cut -d= -f2-)"

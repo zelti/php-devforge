@@ -397,8 +397,40 @@ but creates no DNS record, and prints the CNAME to create by hand. It used to
 let Cloudflare append the wrong domain instead (`app.other.com.yourdomain.com`)
 and report success. A login from before this release keeps working for its own
 domain; `forge tunnel login thatdomain.com` gives it a name, after which
-hostnames outside every known domain are refused up front. `rm` still leaves
-the DNS record in place — cloudflared has no command to delete one.
+hostnames outside every known domain are refused up front.
+
+**Behind a password.** A site added with `--protect` asks for a user and
+password — the browser's own Basic auth prompt — on its tunnel hostname only;
+the same site under the dev domain stays open for the browser on this machine.
+One password for every protected site, set once; whoever publishes (you, a
+script, an agent) only asks for `--protect` and never handles it:
+
+```bash
+forge tunnel auth set --basic you        # asks for the password twice; 12+ characters
+forge tunnel add my-app my-app.yourdomain.com --protect
+forge tunnel status                       # [password] next to the protected ones
+forge tunnel auth status | off
+```
+
+The password is read from the terminal (or the first line of stdin), never from
+an argument, and only its bcrypt hash is stored, in
+`custom/cloudflared/htpasswd`. `add --protect` asks the local web server for
+the site the way the tunnel will, and publishes only if it gets the password
+prompt back — a web image from before this feature would serve it open, so it
+is refused instead (`docker compose pull apachedev && forge start`, or
+`nginxdev`). Without the password file a protected site
+answers an error, never the page; `auth off` refuses while any site uses it.
+Running `add` again without `--protect` leaves the site open, and says so. It is
+checked on your machine, so wrong guesses reach it: use a long password. An app
+that reads its own `Authorization` header (an API with bearer tokens) sees the
+Basic one instead behind it; browsing the site is unaffected. Works the same on
+Apache and nginx.
+
+A domain of your own works like any other: `forge tunnel login client.com`,
+then `t72.client.com`. Keep to one level below the domain — Cloudflare's free
+certificate does not cover `t72.test.client.com` — and check the production
+site's session cookie domain: one set for `.client.com` is sent to the preview
+on your machine too.
 
 ### 🔎 Why your app needs no changes for this
 

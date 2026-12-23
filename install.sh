@@ -427,6 +427,8 @@ sed -e "s|^FORGE_VERSION=.*|FORGE_VERSION=$(cat VERSION 2>/dev/null || echo unkn
     -e "s|^PGID=.*|PGID=${PGID_V}|" \
     -e "s|^IMAGE_MODE=.*|IMAGE_MODE=${IMAGE_MODE_V}|" \
     -e "s|^COMPOSE_PROFILES=.*|COMPOSE_PROFILES=${PROFILES_LINE}|" \
+    -e "s|^GO_PROJECTS_DIR=.*|GO_PROJECTS_DIR=${GO_PROJECTS_DIR:-}|" \
+    -e "s|^GO_VERSION=.*|GO_VERSION=${GO_VERSION:-1.27}|" \
     .env.example > .env
 info ".env written"
 

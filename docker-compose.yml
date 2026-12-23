@@ -228,8 +228,35 @@ services:
     logging: *json-logging
 
 
+  # Go, for projects that are not PHP. Off unless `forge go on <folder>`, which
+  # sets GO_PROJECTS_DIR. That folder is mounted at the SAME path it has on the
+  # host: a git worktree records its main repository by absolute path, and git
+  # (and go build, which stamps VCS info) fails inside the container if the path
+  # differs. The ./custom/go fallback only keeps the file parseable while unset.
+  godev:
+    profiles: ["go"]
+    image: ghcr.io/zelti/php-devforge/go:dev
+    pull_policy: ${IMAGE_MODE:-missing}
+    container_name: godev
+    hostname: ${USERNAME}-godev
+    build:
+      context: ./docker-library/go
+      args:
+        GO_VERSION: "${GO_VERSION:-1.27}"
+    # tini as PID 1: what a program run here leaves behind gets reaped.
+    init: true
+    volumes:
+      - ${GO_PROJECTS_DIR:-./custom/go}:${GO_PROJECTS_DIR:-/go-projects}
+      - datagodev:/go-cache
+      - ./.caroot:/caroot:ro
+    environment:
+      - PUID=${PUID:-1000}
+      - PGID=${PGID:-1000}
+    logging: *json-logging
+
 volumes:
   dataphp-devforge:
+  datagodev:
 
 networks:
   default:

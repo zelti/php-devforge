@@ -28,3 +28,5 @@
 # project you own is untracked in this repository, one `git clean -fd` from gone.
 /projects/
 /sites/
+# The Go container's placeholder mount while GO_PROJECTS_DIR is unset.
+/custom/go/

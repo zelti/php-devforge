@@ -237,6 +237,41 @@ color fuera de la salida capturada.
 
 Devuelve el código de salida del comando, así que sirve dentro de un script.
 
+### 🐹 Proyectos Go
+
+Go tiene su propio contenedor, apagado hasta que le digas dónde están tus proyectos Go:
+
+```bash
+forge go on ~/Proyectos/go    # escribe GO_PROJECTS_DIR en .env y arranca godev
+forge go                      # encendido o no, la carpeta, la versión de Go
+forge go off
+```
+
+Dentro de esa carpeta, `forge run` corre en el contenedor de Go en vez del de PHP:
+
+```bash
+cd ~/Proyectos/go/mi-api
+forge run go test ./...
+forge run go vet ./...
+forge run gofmt -l .
+forge run --go -C mi-api go build ./...    # desde cualquier lado
+forge shell go
+```
+
+La carpeta se monta en **la misma ruta** que tiene en tu máquina, no en una fija
+como con PHP. Un worktree de git guarda la ruta absoluta de su repositorio
+principal, y git —y `go build`, que graba datos del control de versiones en el
+binario— fallan dentro del contenedor si esa ruta no existe ahí.
+
+Los módulos descargados y el caché de compilación viven en un volumen: sobreviven
+a un reinicio y no ensucian tus proyectos. Lo que escribe el contenedor es tuyo,
+igual que con PHP. La versión de Go queda fija en la imagen (`GO_VERSION` en
+`.env`), y `GOTOOLCHAIN=local` hace que un `go.mod` que pide una más nueva falle
+con un mensaje claro en vez de descargar otra. Trae `sqlite3` para mirar una base
+de datos a mano.
+
+Por ahora el contenedor corre comandos; todavía no sirve tu app en una URL.
+
 ### 🐞 Xdebug
 
 Dentro del contenedor:
@@ -648,6 +683,7 @@ las imágenes que arranca ese perfil.
 | `search` | es8143dev, kibana | Kibana en `127.0.0.1:5601` |
 | `tools` | mkcert | lo usa `install_cert.sh`; no es un servicio permanente |
 | `nginx` | nginxdev | **sustituye** a apachedev; ver abajo |
+| `go` | godev | `forge go on <carpeta>`; ver Proyectos Go |
 
 Cuáles arrancan lo decide `COMPOSE_PROFILES` en `.env`, una lista separada por comas.
 El instalador la escribe, `forge db` y `forge mail` la editan, y también puedes tocarla

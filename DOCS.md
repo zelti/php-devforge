@@ -234,6 +234,41 @@ escape codes out of captured output.
 
 The command's own exit status comes back, so it works in a script.
 
+### 🐹 Go projects
+
+Go has its own container, off until you say where your Go projects live:
+
+```bash
+forge go on ~/Projects/go     # writes GO_PROJECTS_DIR in .env and starts godev
+forge go                      # on or off, the folder, the Go version
+forge go off
+```
+
+Inside that folder, `forge run` runs in the Go container instead of PHP:
+
+```bash
+cd ~/Projects/go/my-api
+forge run go test ./...
+forge run go vet ./...
+forge run gofmt -l .
+forge run --go -C my-api go build ./...    # from anywhere
+forge shell go
+```
+
+The folder is mounted at **the same path** it has on your machine, not a fixed
+one as with PHP. A git worktree records where its main repository is by absolute
+path, and git — and `go build`, which stamps version-control details into the
+binary — fails inside the container when that path does not exist there.
+
+Downloaded modules and the build cache live in a volume, so they survive a
+restart and stay out of your projects. Files the container writes are yours, as
+with PHP. The Go version is fixed in the image (`GO_VERSION` in `.env`), and
+`GOTOOLCHAIN=local` means a `go.mod` asking for a newer one fails with a clear
+message rather than downloading a toolchain. `sqlite3` is there for looking into
+a database by hand.
+
+The container runs commands; it does not serve your app at a URL yet.
+
 ### 🐞 Xdebug
 
 Inside a container:
@@ -636,6 +671,7 @@ the images that profile starts.
 | `search` | es8143dev, kibana | Kibana on `127.0.0.1:5601` |
 | `tools` | mkcert | used by `install_cert.sh`; not a long-running service |
 | `nginx` | nginxdev | **replaces** apachedev; see below |
+| `go` | godev | `forge go on <folder>`; see Go projects |
 
 Which of these start is `COMPOSE_PROFILES` in `.env`, a comma-separated list. The
 installer sets it, `forge db` and `forge mail` edit it, and you can also edit it by

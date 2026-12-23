@@ -78,6 +78,15 @@ Four things it gets right that a hand-written `docker exec` does not:
 For an interactive session instead: `forge shell` (or `forge shell 8.3`), which
 keeps your current directory when you are inside a project.
 
+## Go projects
+
+If the project is Go and lives under `GO_PROJECTS_DIR` (`forge status --json`
+shows it as `"go":{"on":true,"dir":...}`), the same `forge run` runs in the Go
+container: `forge run go test ./...`, `forge run go vet ./...`,
+`forge run gofmt -l .`. Do not install Go tools into the project or call
+`docker exec godev` by hand. If Go is off, tell the user `forge go on <folder>`
+turns it on; do not run it yourself — it restarts containers.
+
 ## Which URL serves this project
 
 Two ways to reach the same code:

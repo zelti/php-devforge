@@ -50,6 +50,10 @@ jobs:
             context: ./docker-library/nginx
             args: ""
             tag: nginx:dev
+          - name: go
+            context: ./docker-library/go
+            args: ""
+            tag: go:dev
     steps:
       - uses: actions/checkout@v5
 
@@ -57,7 +61,9 @@ jobs:
       # so a published image cannot drift from what the file documents.
       - name: read defaults
         id: defaults
-        run: echo "node=$(grep '^NODE_VERSION=' .env.example | cut -d= -f2)" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "node=$(grep '^NODE_VERSION=' .env.example | cut -d= -f2)" >> "$GITHUB_OUTPUT"
+          echo "go=$(grep '^GO_VERSION=' .env.example | cut -d= -f2)" >> "$GITHUB_OUTPUT"
 
       - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
@@ -77,10 +83,11 @@ jobs:
           platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ env.REGISTRY }}/${{ github.repository }}/${{ matrix.tag }}
-          # Only the PHP images use it; passing it elsewhere would warn about an
-          # unconsumed build arg.
+          # Only the PHP images take NODE_VERSION and only Go takes GO_VERSION;
+          # passing either elsewhere would warn about an unconsumed build arg.
           build-args: |
             ${{ matrix.args }}
             ${{ matrix.name == 'php' && format('NODE_VERSION={0}', steps.defaults.outputs.node) || '' }}
+            ${{ matrix.name == 'go' && format('GO_VERSION={0}', steps.defaults.outputs.go) || '' }}
           cache-from: type=gha,scope=${{ matrix.tag }}
           cache-to: type=gha,mode=max,scope=${{ matrix.tag }}

@@ -1,0 +1,30 @@
+#!/bin/bash
+set -e
+
+PUID="${PUID:-1000}"
+PGID="${PGID:-1000}"
+
+# As in the PHP containers: the container user takes your uid/gid, so what
+# go build writes into your project is yours outside.
+[ "$(id -g devforge)" = "$PGID" ] || groupmod -o -g "$PGID" devforge
+[ "$(id -u devforge)" = "$PUID" ] || usermod -o -u "$PUID" devforge
+
+# The volume is born root-owned. It is walked whole only when its top does not
+# match (a new volume, or PUID changed): the module cache holds thousands of
+# files and this runs on every start.
+mkdir -p /go-cache/mod /go-cache/build /go-cache/gopath
+if [ "$(stat -c %u:%g /go-cache)" != "$PUID:$PGID" ]; then
+  chown -R devforge:devforge /go-cache
+fi
+chown devforge:devforge /go-cache/mod /go-cache/build /go-cache/gopath
+
+# Trust the local CA, so an app calling another https://*.phpforge.dev site
+# does not fail with "certificate signed by unknown authority".
+if [ -f /caroot/rootCA.pem ]; then
+  if ! cmp -s /caroot/rootCA.pem /usr/local/share/ca-certificates/php-devforge-ca.crt; then
+    install -m 644 /caroot/rootCA.pem /usr/local/share/ca-certificates/php-devforge-ca.crt
+    update-ca-certificates >/dev/null 2>&1 || true
+  fi
+fi
+
+exec "$@"

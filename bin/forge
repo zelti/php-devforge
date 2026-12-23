@@ -273,6 +273,12 @@ need_running() { # container
 
 cmd_shell() {
     need_env
+    if [ "${1:-}" = go ]; then
+        need_go
+        need_running godev
+        local gwd; gwd="$(go_wd "$INVOCATION_DIR")" || gwd="$(go_dir)"
+        exec docker exec -it -w "$gwd" -u devforge godev bash
+    fi
     local v; v="$(normalise "${1:-$(current_version)}")"
     need_php "$v"
     need_running "php${v}dev"
@@ -288,19 +294,30 @@ cmd_shell() {
 # problem with your project.
 cmd_run() {
     need_env
-    local v="" dir=""
+    local v="" dir="" go=""
     while [ $# -gt 0 ]; do
         case "$1" in
             -p|--php) v="${2:-}"; shift 2 ;;
             -p*)      v="${1#-p}"; shift ;;
+            --go)     go=1; shift ;;
             -C|--dir) dir="${2:-}"; shift 2 ;;
             --)       shift; break ;;
             -*) err "Unknown option: $1"
-                echo "  usage: forge run [-p VERSION] [-C DIR] <command>..." >&2; exit 1 ;;
+                echo "  usage: forge run [-p VERSION | --go] [-C DIR] <command>..." >&2; exit 1 ;;
             *) break ;;
         esac
     done
     [ $# -ge 1 ] || { err "What should I run? e.g. forge run composer install"; exit 1; }
+    if [ -n "$go" ] && [ -n "$v" ]; then err "Pick one: -p for PHP or --go"; exit 1; fi
+
+    # Inside the Go folder the Go container is the only one that can see the
+    # project, so that is where it runs. -p still means PHP, and -C alone still
+    # means a folder under the PHP projects.
+    if [ -n "$go" ]; then
+        run_go "$dir" "$@"
+    elif [ -z "$v" ] && [ -z "$dir" ] && go_wd "$INVOCATION_DIR" >/dev/null; then
+        run_go "" "$@"
+    fi
 
     v="$(normalise "${v:-$(current_version)}")"
     need_php "$v"
@@ -326,6 +343,101 @@ cmd_run() {
     local tty=(); [ -t 0 ] && [ -t 1 ] && tty=(-t)
     exec docker exec -i "${tty[@]+"${tty[@]}"}" -u php-devforge -w "$wd" \
          "php${v}dev" bash -lc "$cmdline"
+}
+
+# ── Go ──
+#
+# The Go container sees one folder, GO_PROJECTS_DIR, mounted at the same path it
+# has here (docker-compose.yml says why). So a host directory needs no
+# translating, only checking that it is inside -- with -P on both sides, so a
+# symlinked spelling of the same folder still counts.
+go_dir() { sed -ne 's/^GO_PROJECTS_DIR=//p' .env 2>/dev/null | head -1; }
+
+go_wd() { # host dir -> the same dir, resolved; 1 when Go is off or it is outside
+    local root abs
+    is_on go || return 1
+    root="$(go_dir)"
+    [ -n "$root" ] || return 1
+    root="$(cd "$root" 2>/dev/null && pwd -P)" || return 1
+    abs="$(cd "$1" 2>/dev/null && pwd -P)" || return 1
+    case "$abs" in
+        "$root"|"$root"/*) printf '%s\n' "$abs" ;;
+        *) return 1 ;;
+    esac
+}
+
+need_go() {
+    is_on go && [ -n "$(go_dir)" ] && return 0
+    err "Go is off."
+    echo "  Turn it on:  forge go on <folder with your Go projects>" >&2
+    exit 1
+}
+
+# Plain `bash -c`, not the login shell the PHP side needs for nvm: Debian's
+# /etc/profile resets PATH and would drop Go from it.
+run_go() { # dir-or-empty, command...
+    local dir="$1" wd root; shift
+    need_go
+    need_running godev
+    root="$(go_dir)"
+    if [ -n "$dir" ]; then
+        case "$dir" in /*) ;; *) dir="$root/$dir" ;; esac
+        wd="$(go_wd "$dir")" || { err "No such folder under $root: $dir"; exit 1; }
+    else
+        wd="$(go_wd "$INVOCATION_DIR")" || {
+            err "You are not inside $root, so there is no Go project to run this in."
+            echo "  cd into it, or name it:  forge run --go -C my-app $1 ..." >&2
+            exit 1
+        }
+    fi
+    local cmdline; cmdline="$(printf '%q ' "$@")"
+    local tty=(); [ -t 0 ] && [ -t 1 ] && tty=(-t)
+    exec docker exec -i "${tty[@]+"${tty[@]}"}" -u devforge -w "$wd" \
+         godev bash -c "$cmdline"
+}
+
+cmd_go() {
+    need_env
+    case "${1:-status}" in
+        status)
+            if is_on go && [ -n "$(go_dir)" ]; then
+                echo "  go:      ON"
+                echo "  folder:  $(go_dir)"
+                if grep -qx godev <<<"$(docker ps --format '{{.Names}}' 2>/dev/null)"; then
+                    echo "  version: $(docker exec godev go env GOVERSION 2>/dev/null)"
+                else
+                    echo "  godev is not running  (forge start)"
+                fi
+            else
+                echo "  go:      off   (forge go on <folder>)"
+            fi
+            ;;
+        on)
+            local dir="${2:-$(go_dir)}" abs
+            [ -n "$dir" ] || {
+                err "Which folder holds your Go projects?"
+                echo "  e.g.  forge go on ~/Projects/go" >&2; exit 1; }
+            case "$dir" in /*) ;; *) dir="$INVOCATION_DIR/$dir" ;; esac
+            abs="$(cd "$dir" 2>/dev/null && pwd -P)" || { err "No such folder: $dir"; exit 1; }
+            # Mounted at its own path inside the container, so it must not land
+            # on top of what the image needs.
+            case "$abs" in
+                /|/bin|/bin/*|/boot*|/dev*|/etc|/etc/*|/lib*|/opt|/proc*|/root|/run*|/sbin*|/srv|/sys*|/tmp|/usr|/usr/*|/var|/var/*|/go-cache*|/caroot*|/home)
+                    err "$abs cannot be the Go folder: it would cover part of the container."; exit 1 ;;
+            esac
+            if grep -q '^GO_PROJECTS_DIR=' .env; then
+                sed -i "s|^GO_PROJECTS_DIR=.*|GO_PROJECTS_DIR=${abs}|" .env
+            else
+                printf '\nGO_PROJECTS_DIR=%s\n' "$abs" >> .env
+            fi
+            if is_on go; then compose_up; else cmd_profile on go; fi
+            info "Go projects: $abs"
+            echo "  Inside it, forge run uses Go:  forge run go test ./..."
+            ;;
+        off)
+            cmd_profile off go ;;
+        *) err "forge go [status|on <folder>|off]"; exit 1 ;;
+    esac
 }
 
 # No argument means every service: when something breaks you rarely know which
@@ -502,6 +614,7 @@ profile_note() {
     case "$1" in
         nginx) echo "replaces apachedev" ;;
         tools) echo "used by forge certs" ;;
+        go)    echo "forge go on <folder>" ;;
         "php$(current_version)") echo "default: answers host names with no --pNN" ;;
     esac
 }
@@ -543,6 +656,11 @@ cmd_profile() {
             grep -qx "$name" <<<"$(profile_list)" || {
                 err "Unknown profile: $name"
                 echo "  available: $(profile_list | paste -sd' ' -)" >&2; exit 1; }
+
+            if [ "$name" = go ] && [ "$action" = on ] && [ -z "$(go_dir)" ]; then
+                err "Go needs to know where your Go projects are."
+                echo "  Use:  forge go on <folder>" >&2; exit 1
+            fi
 
             if [ "$name" = tools ] && [ "$action" = on ]; then
                 err "'tools' runs mkcert once and exits; there is nothing to keep on."
@@ -1928,6 +2046,7 @@ status_json() {
     printf '"profiles":%s,' "$(enabled_profiles | json_list)"
     printf '"services":%s,' "$(status_services_json)"
     printf '"tunnel":{"on":%s},' "$(json_bool is_on tunnel)"
+    printf '"go":{"on":%s,"dir":%s},' "$(json_bool is_on go)" "$(json_str "$(go_dir)")"
     printf '"containers":['
     local first=1 svc state
     while IFS=$'\t' read -r svc state; do
@@ -2081,8 +2200,8 @@ PHP DevForge $(forge_version)
   forge php list               the PHP versions, and which are installed
   forge php on|off <version>   install a version, or stop serving it
   forge use <version>          set the default version (installs it if needed)
-  forge run [-p V] [-C DIR] .. run a command in the PHP container
-  forge shell [version]        open a shell in a PHP container
+  forge run [-p V] [-C DIR] .. run a command in the PHP container (Go inside your Go folder)
+  forge shell [version|go]     open a shell in a PHP container, or the Go one
   forge logs  [version|service] follow the logs; everything if you name nothing
 
   forge url [folder] [--json]  the URL a project answers at (here, by default)
@@ -2097,6 +2216,7 @@ PHP DevForge $(forge_version)
   forge db list                the databases among them
   forge db on|off <name>       same thing, filtered to databases
   forge mail on|off            a mail catcher at mail.<domain>
+  forge go on <folder>|off     a Go container for the projects in <folder>
 
   forge images build|pull      build images locally, or use the published ones
   forge certs                  regenerate the HTTPS certificates
@@ -2135,6 +2255,7 @@ case "${1:-help}" in
     profile) shift; cmd_profile "$@" ;;
     db)      shift; cmd_db "$@" ;;
     mail)    shift; cmd_mail "$@" ;;
+    go)      shift; cmd_go "$@" ;;
     images)  shift; cmd_images "$@" ;;
     certs)   shift; cmd_certs ;;
     skill)   shift; cmd_skill "$@" ;;

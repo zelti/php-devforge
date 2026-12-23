@@ -72,6 +72,8 @@ ensure_custom_dirs() {
     done <<EOF
 $(php_versions)
 EOF
+    # The Go container's mount source while GO_PROJECTS_DIR is unset.
+    mkdir -p custom/go
 }
 
 # Fills the base sets once. Callers that loop should call this first: a command

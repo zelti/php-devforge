@@ -166,6 +166,14 @@ jobs:
           python3 -m py_compile .github/scripts/drive-install.py
           python3 -m py_compile .github/scripts/run-step.py
 
+      # How a host becomes a folder, an app or a tunnel, shared by Apache
+      # (mod_lua: Lua 5.4) and nginx (OpenResty: LuaJIT), so run under both.
+      - name: the routing both web servers share
+        run: |
+          sudo apt-get install -y -qq lua5.4 luajit >/dev/null
+          lua5.4 .github/scripts/route-test.lua
+          luajit .github/scripts/route-test.lua
+
       - name: hadolint
         uses: hadolint/hadolint-action@v3.1.0
         with:

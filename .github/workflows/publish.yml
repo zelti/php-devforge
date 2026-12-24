@@ -41,6 +41,7 @@ jobs:
           - name: apache
             context: ./docker-library/httpd
             args: ""
+            contexts: lua=./docker-library/lua
             tag: apache:dev
           - name: mkcert
             context: ./docker-library/mkcert
@@ -49,6 +50,7 @@ jobs:
           - name: nginx
             context: ./docker-library/nginx
             args: ""
+            contexts: lua=./docker-library/lua
             tag: nginx:dev
           - name: go
             context: ./docker-library/go
@@ -79,6 +81,8 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: ${{ matrix.context }}
+          # Apache and nginx share docker-library/lua (forge_route.lua).
+          build-contexts: ${{ matrix.contexts || '' }}
           # arm64 covers Apple Silicon, which would otherwise build locally.
           platforms: linux/amd64,linux/arm64
           push: true

@@ -6,6 +6,10 @@
 #
 # ${DEV_DOMAIN} and ${PHP_VERSION} are substituted by envsubst at container start.
 
+# forge_route.lua, required by resolve_docroot.lua. The ";;" keeps OpenResty's
+# own modules on the path.
+lua_package_path "/etc/nginx/lua/?.lua;;";
+
 gzip on;
 gzip_buffers 16 8k;
 gzip_comp_level 5;

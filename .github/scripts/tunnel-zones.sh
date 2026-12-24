@@ -8,14 +8,19 @@
 # the real one did.
 set -euo pipefail
 
-LIB="$(cd "$(dirname "$0")/../.." && pwd)/lib/forge"
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
 fails=0
 
-# The functions under test, cut out of lib/forge/tunnel.sh so nothing else runs;
-# the DNS and password modules hold only definitions, so they come whole.
-cat > "$WORK/lib.sh" <<'EOF'
-TUNNEL_NAME=php-devforge
+# bin/forge sourced rather than run defines everything and does nothing else;
+# what touches the outside world is then replaced by the fakes below. Sourcing
+# also sets the paths, so the ones a check passes in are put back.
+cat > "$WORK/lib.sh" <<EOF
+_keep="\$(declare -p CLOUDFLARED_HOME TUNNEL_SITES TUNNEL_CONFIG 2>/dev/null || true)"
+. "$ROOT/bin/forge"
+eval "\$_keep"
+EOF
+cat >> "$WORK/lib.sh" <<'EOF'
 info() { echo "[OK] $*"; }; warn() { echo "[WARN] $*"; }; err() { echo "[ERR] $*" >&2; }
 tunnel_uuid() { echo 5a3654a7; }
 fake_cert() {
@@ -35,10 +40,6 @@ tunnel_cf() {
     echo "INF Added CNAME $h which will route to this tunnel tunnelID=5a3654a7"
 }
 EOF
-sed -n '/^cert_field()/,/^tunnel_dns_by_hand() {/p' "$LIB/tunnel.sh" | sed '$d' >> "$WORK/lib.sh"
-sed -n '/^tunnel_dns_by_hand() {/,/^}/p' "$LIB/tunnel.sh" >> "$WORK/lib.sh"
-sed -n '/^tunnel_pick_host() {/,/^}/p' "$LIB/tunnel.sh" >> "$WORK/lib.sh"
-cat "$LIB/tunnel_dns.sh" "$LIB/tunnel_auth.sh" >> "$WORK/lib.sh"
 
 # run <home> <expect-exit> <grep-for> <command...>
 run() {

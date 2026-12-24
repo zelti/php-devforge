@@ -41,21 +41,6 @@ TUNNEL_HTPASSWD="$TUNNEL_DIR/htpasswd"
 WEB_IMAGE="ghcr.io/zelti/php-devforge/apache:dev"
 CLOUDFLARED_HOME="${HOME}/.cloudflared"
 
-dev_domain() { sed -ne 's/^DEV_DOMAIN=//p' .env 2>/dev/null; }
-
-# The network compose puts everything on. Named after the project, which is a
-# fixed literal in .env rather than the directory name.
-compose_network() {
-    local p; p="$(sed -ne 's/^COMPOSE_PROJECT_NAME=//p' .env 2>/dev/null)"
-    printf '%s_default\n' "${p:-php-devforge}"
-}
-
-# nginx replaces apachedev rather than adding to it -- profile_note() says so,
-# and both want ports 80 and 443 -- so the tunnel has to follow whichever is on.
-# Naming one of them outright is what broke the hand-written script this
-# replaces the day someone switched.
-web_container() { if is_on nginx; then echo nginxdev; else echo apachedev; fi; }
-
 sites_dir() { printf '%s/sites\n' "$(projects_dir)"; }
 published() { ls "$(sites_dir)" 2>/dev/null | tr '\n' ' '; }
 
@@ -71,7 +56,7 @@ tunnel_dir() { printf '%s/.tunnel\n' "$(projects_dir)"; }
 # straight at the project, so nothing has to be published there first.
 tunnel_target() {
     local arg="${1:-.}" root abs
-    root="$(sed -ne 's/^PROJECTS_DIR=//p' .env)"
+    root="$(projects_dir)"
 
     abs="$(cd "$INVOCATION_DIR" && cd "$arg" 2>/dev/null && pwd)" || {
         if [ -n "${1:-}" ] && [ -e "$(sites_dir)/$1" ]; then
@@ -91,28 +76,13 @@ tunnel_target() {
     printf '%s\n' "$abs"
 }
 
-# Same naming rule cmd_link uses: frameworks all point at .../public, so the
-# folder name alone is useless -- fall back to the project directory above it.
-# Cosmetic only here (shown in messages, and as the SNI cloudflared presents);
-# nothing in the tunnel mechanism depends on it being unique.
-tunnel_name() {
-    local name; name="$(basename "$1")"
-    case "$name" in
-        public|web|htdocs|public_html|www) name="$(basename "$(dirname "$1")")" ;;
-    esac
-    printf '%s\n' "$name"
-}
-
 # --php's argument: a real version, and one actually installed -- otherwise
 # the failure would show up later as a broken proxy behind the tunnel instead
-# of a clear message now.
+# of a clear message now. Printed for the caller's $(...), which is why the
+# exit inside need_php reaches it: the caller's assignment fails under set -e.
 tunnel_require_installed() {
     local v; v="$(normalise "$1")"
-    grep -qx "$v" <<<"$(installed_versions)" || {
-        err "PHP $(pretty <<<"$v") is not installed."
-        echo "  Install it:  forge php on $(pretty <<<"$v")" >&2
-        exit 1
-    }
+    need_php "$v"
     printf '%s\n' "$v"
 }
 
@@ -441,8 +411,8 @@ tunnel_quick() {
     done
 
     abs="$(tunnel_target "$arg")"
-    name="$(tunnel_name "$abs")"
-    root="$(sed -ne 's/^PROJECTS_DIR=//p' .env)"
+    name="$(project_slug "$abs")"
+    root="$(projects_dir)"
     relpath="${abs#"$root"/}"
     sni="${name}.$(dev_domain)"
     web="$(web_container)"
@@ -562,8 +532,8 @@ tunnel_add() {
     [ "$protect" = 1 ] && tunnel_protect_ready
 
     abs="$(tunnel_target "$arg")"
-    name="$(tunnel_name "$abs")"
-    root="$(sed -ne 's/^PROJECTS_DIR=//p' .env)"
+    name="$(project_slug "$abs")"
+    root="$(projects_dir)"
     relpath="${abs#"$root"/}"
 
     mkdir -p "$TUNNEL_DIR"

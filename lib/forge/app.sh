@@ -17,10 +17,19 @@
 # type, each defining the same functions (a strategy):
 #   app_<type>_detect <host dir>   0 when the folder looks like this type
 #   app_<type>_service             the compose service it runs in
-#   app_<type>_build               only Go: compile, print the binary's hash
+#   app_<type>_build               optional: compile, print the result's hash
 #   app_<type>_command             the command line, given APP_* variables
 #   app_<type>_clean               optional: what rm removes inside the container
 # Everything else -- ports, the process, logs, the proxy file -- is shared here.
+
+# Shared by the types that are Node underneath (vite, node): the project's own
+# package manager, by its lockfile.
+app_node_runner() { # exec|run
+    if [ -f "$APP_DIR/pnpm-lock.yaml" ]; then echo "pnpm $1"
+    elif [ -f "$APP_DIR/yarn.lock" ]; then echo yarn
+    elif [ "$1" = exec ]; then echo "npx --no-install"
+    else echo "npm run"; fi
+}
 
 APPS_DIR="custom/apps"
 APPS_PROXY_DIR="custom/proxy"
@@ -30,11 +39,11 @@ APP_FIRST_PORT=8090
 # One per entry in APP_TYPES. Sourced by name rather than in a loop so
 # the linter follows them.
 # shellcheck source=lib/forge/apps/go.sh
-. ./lib/forge/apps/go.sh
+. "$FORGE_DIR"/lib/forge/apps/go.sh
 # shellcheck source=lib/forge/apps/vite.sh
-. ./lib/forge/apps/vite.sh
+. "$FORGE_DIR"/lib/forge/apps/vite.sh
 # shellcheck source=lib/forge/apps/node.sh
-. ./lib/forge/apps/node.sh
+. "$FORGE_DIR"/lib/forge/apps/node.sh
 
 # ── The registry ──
 
@@ -112,8 +121,6 @@ app_alive() { # name [service, while it is not saved yet] -> 0 when running
 
 app_pid() { [ -f "$APPS_DIR/$1.pid" ] && cut -d' ' -f1 "$APPS_DIR/$1.pid"; }
 
-container_running() { grep -qx "$1" <<<"$(docker ps --format '{{.Names}}' 2>/dev/null)"; }
-
 port_open() { # service port -> 0 when something accepts on it
     app_exec "$1" '(exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null' "$2"
 }
@@ -163,7 +170,59 @@ app_service_of() { # --in value -> compose service
     esac
 }
 
+# start is four steps, each one a function below: work out what to run
+# (app_resolve, which sets the APP_* variables the strategies read), build it
+# if its type compiles, run it unless what runs already matches, and point the
+# name at it.
 app_start() {
+    app_resolve "$@"
+    local name="$APP_NAME" svc="$APP_SERVICE" port="$APP_PORT"
+
+    # A type that compiles (Go) does it first, so a broken build fails here
+    # with the compiler's words, and the app that is running keeps running.
+    local hash=""
+    if declare -F "app_${APP_TYPE}_build" >/dev/null; then
+        hash="$("app_${APP_TYPE}_build")" || exit 1
+    fi
+
+    local changed=1 old_conf=""
+    app_exists "$name" && old_conf="$(cat "$(app_conf "$name")")"
+    # A new port taken by something else fails before the running app is touched.
+    if [ "$port" != "$(app_get "$name" port)" ] && port_open "$svc" "$port"; then
+        app_port_taken
+    fi
+    if app_alive "$name"; then
+        local old_hash; old_hash="$(cut -d' ' -f3 "$APPS_DIR/$name.pid")"
+        if [ "$old_conf" = "$(app_conf_text)" ] && [ "$old_hash" = "$hash" ]; then
+            changed=0
+        else
+            app_stop_process "$name"
+        fi
+    fi
+
+    if [ "$changed" = 1 ]; then
+        port_open "$svc" "$port" && app_port_taken
+        app_launch "$hash"
+    fi
+    app_publish
+
+    if [ "$changed" = 1 ]; then info "$name is up"; else info "$name was already up to date"; fi
+    echo "  https://$name.$(dev_domain)   ($APP_TYPE in $svc, port $port)"
+    if [ -d "$(projects_dir)/$name" ]; then
+        warn "A folder called $name is in your projects too; this app answers that name now."
+    fi
+}
+
+app_port_taken() {
+    err "Something else in $APP_SERVICE is already listening on port $APP_PORT."
+    echo "  Pick another:  forge app start $APP_NAME --port <n>   (or leave --port out)" >&2
+    exit 1
+}
+
+# The arguments, over what was saved last time, into APP_NAME, APP_TYPE,
+# APP_SERVICE, APP_DIR (host), APP_WD (container), APP_MAIN, APP_PORT, APP_CMD.
+# Exits with the reason when any of it cannot be worked out.
+app_resolve() {
     local name="${1:-}"; shift || true
     [ -n "$name" ] || { err "Which app?"; app_usage; exit 1; }
     app_name_ok "$name" || {
@@ -275,78 +334,49 @@ app_start() {
 
     APP_TYPE="$type"; APP_SERVICE="$svc"; APP_DIR="$dir"; APP_WD="$wd"
     APP_MAIN="$main"; APP_PORT="$port"; APP_CMD="$cmd"; APP_NAME="$name"
+}
 
-    # Go compiles first, so a broken build fails here with the compiler's
-    # words, and the app that is running keeps running.
-    local hash=""
-    if [ "$type" = go ]; then
-        hash="$(app_go_build)" || exit 1
-    fi
+# Starts the process in its container and waits for its port; exits with the
+# last lines of its log when it dies on the way.
+app_launch() { # hash
+    local name="$APP_NAME" svc="$APP_SERVICE" port="$APP_PORT" wd="$APP_WD" hash="$1"
+    local command; command="$("app_${APP_TYPE}_command")"
+    : > "$APPS_DIR/$name.log"
+    # setsid: its own session and process group, so stop takes the whole
+    # tree, and it outlives this docker exec. Every descriptor goes to the
+    # log or /dev/null, or the exec would wait on them.
+    local started
+    started="$(app_exec "$svc" '
+        cd "$1" || exit 1
+        export PORT="$2" HOST=0.0.0.0
+        setsid bash -c "$3" >"/forge-apps/$4.log" 2>&1 </dev/null &
+        pid=$!
+        echo "$pid $(sed "s/.*) //" "/proc/$pid/stat" | cut -d" " -f20)"' \
+        "$wd" "$port" "$command" "$name")" || { err "Could not start $name."; exit 1; }
+    printf '%s %s\n' "$started" "$hash" > "$APPS_DIR/$name.pid"
 
-    local changed=1 old_conf=""
-    app_exists "$name" && old_conf="$(cat "$(app_conf "$name")")"
-    # A new port taken by something else fails before the running app is touched.
-    if [ "$port" != "$(app_get "$name" port)" ] && port_open "$svc" "$port"; then
-        err "Something else in $svc is already listening on port $port."
-        echo "  Pick another:  forge app start $name --port <n>   (or leave --port out)" >&2
-        exit 1
-    fi
-    if app_alive "$name"; then
-        local old_hash; old_hash="$(cut -d' ' -f3 "$APPS_DIR/$name.pid")"
-        if [ "$old_conf" = "$(app_conf_text)" ] && [ "$old_hash" = "$hash" ]; then
-            changed=0
-        else
-            app_stop_process "$name"
-        fi
-    fi
-
-    if [ "$changed" = 1 ]; then
-        if port_open "$svc" "$port"; then
-            err "Something else in $svc is already listening on port $port."
-            echo "  Pick another:  forge app start $name --port <n>   (or leave --port out)" >&2
+    # Up when the port answers; dead if the process is gone first. A dev
+    # server can take a while on its first run (Vite pre-bundles).
+    local i
+    for i in $(seq 1 60); do
+        if ! app_alive "$name" "$svc"; then
+            err "$name stopped while starting. Last lines of its log:"
+            tail -n 20 "$APPS_DIR/$name.log" | sed 's/^/    /' >&2
+            rm -f "$APPS_DIR/$name.pid"
             exit 1
         fi
-        local command; command="$("app_${type}_command")"
-        : > "$APPS_DIR/$name.log"
-        # setsid: its own session and process group, so stop takes the whole
-        # tree, and it outlives this docker exec. Every descriptor goes to the
-        # log or /dev/null, or the exec would wait on them.
-        local started
-        started="$(app_exec "$svc" '
-            cd "$1" || exit 1
-            export PORT="$2" HOST=0.0.0.0
-            setsid bash -c "$3" >"/forge-apps/$4.log" 2>&1 </dev/null &
-            pid=$!
-            echo "$pid $(sed "s/.*) //" "/proc/$pid/stat" | cut -d" " -f20)"' \
-            "$wd" "$port" "$command" "$name")" || { err "Could not start $name."; exit 1; }
-        printf '%s %s\n' "$started" "$hash" > "$APPS_DIR/$name.pid"
+        port_open "$svc" "$port" && break
+        [ "$i" = 60 ] && warn "$name is running but not answering on port $port yet. Its log: $APPS_DIR/$name.log"
+        sleep 0.5
+    done
+}
 
-        # Up when the port answers; dead if the process is gone first. A dev
-        # server can take a while on its first run (Vite pre-bundles).
-        local i
-        for i in $(seq 1 60); do
-            if ! app_alive "$name" "$svc"; then
-                err "$name stopped while starting. Last lines of its log:"
-                tail -n 20 "$APPS_DIR/$name.log" | sed 's/^/    /' >&2
-                rm -f "$APPS_DIR/$name.pid"
-                exit 1
-            fi
-            port_open "$svc" "$port" && break
-            [ "$i" = 60 ] && warn "$name is running but not answering on port $port yet. Its log: $APPS_DIR/$name.log"
-            sleep 0.5
-        done
-    fi
-
-    app_save "$name"
+# Saved only now that it runs: a start that failed leaves nothing behind.
+app_publish() {
+    app_save "$APP_NAME"
     mkdir -p "$APPS_PROXY_DIR"
-    printf '%s:%s\n' "$svc" "$port" > "$APPS_PROXY_DIR/$name.tmp"
-    mv "$APPS_PROXY_DIR/$name.tmp" "$APPS_PROXY_DIR/$name"
-
-    if [ "$changed" = 1 ]; then info "$name is up"; else info "$name was already up to date"; fi
-    echo "  https://$name.$(dev_domain)   ($type in $svc, port $port)"
-    if [ -d "$(projects_dir)/$name" ]; then
-        warn "A folder called $name is in your projects too; this app answers that name now."
-    fi
+    printf '%s:%s\n' "$APP_SERVICE" "$APP_PORT" > "$APPS_PROXY_DIR/$APP_NAME.tmp"
+    mv "$APPS_PROXY_DIR/$APP_NAME.tmp" "$APPS_PROXY_DIR/$APP_NAME"
 }
 
 app_stop() {

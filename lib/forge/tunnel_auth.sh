@@ -82,7 +82,7 @@ tunnel_protect_ready() {
         exit 1
     }
     command -v curl >/dev/null || { err "--protect checks itself with curl, which is not installed."; exit 1; }
-    docker ps --format '{{.Names}}' | grep -qx "$(web_container)" || {
+    container_running "$(web_container)" || {
         err "The web server is not running, so --protect cannot be checked:  forge start"
         exit 1
     }

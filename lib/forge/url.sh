@@ -3,6 +3,17 @@
 # Sourced by bin/forge from the repo root. Definitions only; the helpers they
 # call (info/warn/err, need_env, is_on...) are bin/forge's own.
 
+# The name a folder goes by: frameworks all point at .../public, so the folder
+# name alone is useless -- fall back to the project directory above it. Used for
+# a forge link with no name, and for what forge tunnel shows and presents as SNI.
+project_slug() { # abs dir
+    local name; name="$(basename "$1")"
+    case "$name" in
+        public|web|htdocs|public_html|www) name="$(basename "$(dirname "$1")")" ;;
+    esac
+    printf '%s\n' "$name"
+}
+
 # Publishing a project is making a symlink under sites/. Doing it by hand means
 # getting a relative path right from the wrong directory, which is easy to botch.
 cmd_link() {
@@ -10,7 +21,7 @@ cmd_link() {
     local target="${1:-}" name="${2:-}"
     [ -n "$target" ] || { err "usage: forge link <path-to-public-folder> [name]"; exit 1; }
 
-    local root; root="$(sed -ne 's/^PROJECTS_DIR=//p' .env)"
+    local root; root="$(projects_dir)"
     local abs; abs="$(cd "$target" 2>/dev/null && pwd)" || { err "No such folder: $target"; exit 1; }
 
     # The containers only see PROJECTS_DIR, so a link out of it resolves to nothing.
@@ -21,14 +32,7 @@ cmd_link() {
 
     [ -f "$abs/index.php" ] || warn "No index.php there; the site will return 403."
 
-    # Frameworks all point at .../public, so the folder name is useless as a site
-    # name. Fall back to the project directory above it.
-    if [ -z "$name" ]; then
-        name="$(basename "$abs")"
-        case "$name" in
-            public|web|htdocs|public_html|www) name="$(basename "$(dirname "$abs")")" ;;
-        esac
-    fi
+    [ -n "$name" ] || name="$(project_slug "$abs")"
     case "$name" in .*|*/*) err "Bad name: $name"; exit 1 ;; esac
 
     # Browsers lowercase the host before it is ever sent, so a link named
@@ -46,7 +50,7 @@ cmd_link() {
     # Both ends live under $root, so "../" plus the remainder is all it takes -- and
     # it avoids `ln -r`, which macOS does not have.
     ln -sfn "../${abs#"$root"/}" "$root/sites/$name"
-    info "https://${name}.$(sed -ne 's/^DEV_DOMAIN=//p' .env)"
+    info "https://${name}.$(dev_domain)"
 }
 
 # ── forge url ──

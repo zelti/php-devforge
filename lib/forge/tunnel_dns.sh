@@ -38,9 +38,6 @@ cf_error() {
     fi
 }
 
-# A JSON string field, the first one in the text given.
-json_field() { grep -oE "\"$1\" *: *\"[^\"]*\"" <<<"$2" | head -1 | sed -E 's/.*"([^"]*)"$/\1/'; }
-
 # Every CNAME in a zone that points at some tunnel, as "host<TAB>target".
 # Written by hand rather than through jq, which the host may not have: records
 # are split on their "id" key, and each one has a single name and content.
@@ -53,7 +50,9 @@ tunnel_dns_records() {
         body="$(cf_get "$cert" "/zones/${id}/dns_records?type=CNAME&per_page=100&page=${page}")"
         [ -z "$(cf_error "$body")" ] || { cf_error "$body"; return 1; }
         n="$(sed 's/{"id"/\n{"id"/g' <<<"$body" | grep -c '^{"id"' || true)"
-        sed 's/{"id"/\n{"id"/g' <<<"$body" | grep '^{"id"' | while IFS= read -r rec; do
+        # `|| true` on the greps: a zone with no records, or a host with none,
+        # is an answer, and under pipefail an empty grep ended forge silently.
+        sed 's/{"id"/\n{"id"/g' <<<"$body" | { grep '^{"id"' || true; } | while IFS= read -r rec; do
             local name content
             name="$(json_field name "$rec")"
             content="$(json_field content "$rec")"
@@ -113,7 +112,7 @@ tunnel_dns_delete() {
         warn "Could not look up ${host}'s DNS record: $(cf_error "$body")"
         tunnel_dns_delete_by_hand "$host" "$uuid" "$zone"; return 0
     fi
-    rec="$(sed 's/{"id"/\n{"id"/g' <<<"$body" | grep '^{"id"' | head -1)"
+    rec="$(sed 's/{"id"/\n{"id"/g' <<<"$body" | { grep '^{"id"' || true; } | head -1)"
     if [ -z "$rec" ]; then
         info "${host} has no DNS record to delete."; return 0
     fi

@@ -36,16 +36,12 @@ profile_note() {
 }
 
 enabled_profiles() {
-    sed -ne 's/^COMPOSE_PROFILES=//p' .env 2>/dev/null | tr ',' '\n' | grep -v '^$' || true
+    env_get COMPOSE_PROFILES | tr ',' '\n' | grep -v '^$' || true
 }
 
 write_profiles() {
     local joined; joined="$(printf '%s\n' "$@" | grep -v '^$' | sort -u | paste -sd, - || true)"
-    if grep -q '^COMPOSE_PROFILES=' .env; then
-        sed -i "s|^COMPOSE_PROFILES=.*|COMPOSE_PROFILES=${joined}|" .env
-    else
-        printf '\nCOMPOSE_PROFILES=%s\n' "$joined" >> .env
-    fi
+    env_set COMPOSE_PROFILES "$joined"
     # The agents' summary names the databases that are on, so it follows.
     skill_refresh
 }

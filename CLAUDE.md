@@ -80,6 +80,14 @@ project` adds it if missing).
 
 ## Conventions
 
+- `bin/forge` holds only what every command shares (output helpers, `.env` and
+  version reading, `compose_up`, start/stop/run/shell), the help text and the
+  dispatcher. Each area lives in `lib/forge/<area>.sh` — `tunnel`, `tunnel_dns`,
+  `tunnel_auth`, `go`, `profiles`, `url`, `json` — sourced explicitly near the
+  top of `bin/forge`. Those files hold definitions only; a new command goes in
+  its area's file, or a new one sourced the same way, plus a line in the
+  dispatcher. CI runs shellcheck with `-x` so it follows them.
+
 - Comments and script output in this repo are in Spanish; `README.md` and `DOCS.md` are in English, `README.es.md` and `DOCS.es.md` their translations. Edit a page and its translation together. Match the surrounding language when editing a file.
 - Rebuilding a PHP image is expensive (compiles GD/intl/etc., PECL builds, clones nvm, installs Node 24). Prefer changes to mounted config over Dockerfile changes when both are possible.
 

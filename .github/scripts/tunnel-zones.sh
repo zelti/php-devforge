@@ -8,11 +8,12 @@
 # the real one did.
 set -euo pipefail
 
-FORGE="$(cd "$(dirname "$0")/../.." && pwd)/bin/forge"
+LIB="$(cd "$(dirname "$0")/../.." && pwd)/lib/forge"
 WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
 fails=0
 
-# The functions under test, cut out of bin/forge so nothing else runs.
+# The functions under test, cut out of lib/forge/tunnel.sh so nothing else runs;
+# the DNS and password modules hold only definitions, so they come whole.
 cat > "$WORK/lib.sh" <<'EOF'
 TUNNEL_NAME=php-devforge
 info() { echo "[OK] $*"; }; warn() { echo "[WARN] $*"; }; err() { echo "[ERR] $*" >&2; }
@@ -34,10 +35,10 @@ tunnel_cf() {
     echo "INF Added CNAME $h which will route to this tunnel tunnelID=5a3654a7"
 }
 EOF
-sed -n '/^cert_field()/,/^tunnel_dns_by_hand() {/p' "$FORGE" | sed '$d' >> "$WORK/lib.sh"
-sed -n '/^tunnel_dns_by_hand() {/,/^}/p' "$FORGE" >> "$WORK/lib.sh"
-sed -n '/^tunnel_pick_host() {/,/^}/p' "$FORGE" >> "$WORK/lib.sh"
-sed -n '/^tunnel_uuid_local() {/,/^tunnel_rm() {/p' "$FORGE" | sed '$d' >> "$WORK/lib.sh"
+sed -n '/^cert_field()/,/^tunnel_dns_by_hand() {/p' "$LIB/tunnel.sh" | sed '$d' >> "$WORK/lib.sh"
+sed -n '/^tunnel_dns_by_hand() {/,/^}/p' "$LIB/tunnel.sh" >> "$WORK/lib.sh"
+sed -n '/^tunnel_pick_host() {/,/^}/p' "$LIB/tunnel.sh" >> "$WORK/lib.sh"
+cat "$LIB/tunnel_dns.sh" "$LIB/tunnel_auth.sh" >> "$WORK/lib.sh"
 
 # run <home> <expect-exit> <grep-for> <command...>
 run() {

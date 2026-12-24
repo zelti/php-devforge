@@ -18,7 +18,8 @@ jobs:
       - name: shellcheck
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq shellcheck
-          shellcheck --severity=warning \
+          # -x follows bin/forge into lib/forge/, where most of it now lives.
+          shellcheck --severity=warning -x \
             install.sh bootstrap.sh install_cert.sh setup-local-dns.sh aliases.bash \
             lib/menu.sh lib/compose.sh lib/version.sh lib/skill.sh \
             .github/scripts/serve.sh .github/scripts/tunnel-zones.sh \
@@ -26,7 +27,8 @@ jobs:
             docker-library/nginx/config_files/docker-entrypoint.sh \
             docker-library/php/config_files/docker-php-entrypoint \
             docker-library/php/config_files/xdebug \
-            docker-library/httpd/config_files/docker-entrypoint.sh
+            docker-library/httpd/config_files/docker-entrypoint.sh \
+            docker-library/go/config_files/forge-go-entrypoint
 
       # A Cloudflare login covers one domain, and cloudflared given a hostname
       # outside it creates the wrong record instead of failing. Checked against

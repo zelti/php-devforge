@@ -210,7 +210,26 @@ compose_up() {
     local extra=() a named=0
     for a in "$@"; do case "$a" in -*) ;; *) named=1 ;; esac; done
     if [ "$named" -eq 0 ] && is_on nginx; then extra=(--scale apachedev=0); fi
-    docker compose up -d "${extra[@]+"${extra[@]}"}" "$@"
+
+    # Recreating the web server right after it started can lose a race inside
+    # Docker: the old container's port proxy has not let go of 80/443 yet, and
+    # the new one fails with "address already in use". CI hit it about one run
+    # in four (`forge php on 8.3` then `forge php on 8.5`). Retried a couple of
+    # times, a second apart, and only for that message: a port really held by
+    # something else (tailscale serve, another web server) still fails, with
+    # Docker's own words, after about three seconds.
+    local out attempt=1 code
+    out="$(mktemp)"
+    while :; do
+        code=0
+        docker compose up -d "${extra[@]+"${extra[@]}"}" "$@" 2>&1 | tee "$out" || code=$?
+        [ "$code" -ne 0 ] && [ "$attempt" -lt 3 ] && grep -q 'address already in use' "$out" || break
+        warn "A port was still held by the container being replaced; trying again"
+        attempt=$((attempt + 1))
+        sleep "$attempt"
+    done
+    rm -f "$out"
+    return "$code"
 }
 
 pretty() { sed 's/\(.\)\(.\)/\1.\2/'; }

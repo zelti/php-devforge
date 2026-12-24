@@ -110,6 +110,29 @@ cmd_url() {
         esac
         shift
     done
+
+    # An app's name answers before any folder: `forge url my-api`. With no
+    # argument, the app whose folder you are in, if there is one.
+    local app=""
+    if [ -n "$arg" ] && app_exists "$arg"; then app="$arg"
+    elif [ -z "$arg" ]; then
+        local here n; here="$(cd "$INVOCATION_DIR" && pwd -P)"
+        for n in $(app_names); do [ "$(app_get "$n" dir)" = "$here" ] && { app="$n"; break; }; done
+    fi
+    if [ -n "$app" ]; then
+        local running=false; app_alive "$app" && running=true
+        if [ "$json" = 1 ]; then
+            printf '{"type":"app","name":%s,"url":%s,"target":%s,"port":%s,"running":%s,"reachable":%s,"dir":%s}\n' \
+                "$(json_str "$app")" "$(json_str "https://$app.$(dev_domain)")" \
+                "$(json_str "$(app_get "$app" service):$(app_get "$app" port)")" "$(app_get "$app" port)" \
+                "$running" "$running" "$(json_str "$(app_get "$app" dir)")"
+        else
+            echo "https://$app.$(dev_domain)"
+            [ "$running" = true ] || warn "$app is not running:  forge app start $app" >&2
+        fi
+        return 0
+    fi
+
     abs="$(cd "$INVOCATION_DIR" && cd "${arg:-.}" 2>/dev/null && pwd)" \
         || { err "No such folder: ${arg:-.}"; exit 1; }
     IFS=$'\x1f' read -r host docroot problem <<<"$(url_for "$abs")"

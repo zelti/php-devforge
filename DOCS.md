@@ -267,7 +267,61 @@ with PHP. The Go version is fixed in the image (`GO_VERSION` in `.env`), and
 message rather than downloading a toolchain. `sqlite3` is there for looking into
 a database by hand.
 
-The container runs commands; it does not serve your app at a URL yet.
+To serve it at a URL, see the next section.
+
+### 🚀 Apps that serve themselves: Go, Vite, Node
+
+PHP is served by Apache from a folder. A Go program, a Vite dev server or a Node
+server answers HTTP on its own port instead. `forge app` keeps one running in our
+containers and sends `https://<name>.<domain>` to it:
+
+```bash
+cd ~/Projects/go/my-api
+forge app start my-api        # builds it, runs it, https://my-api.phpforge.dev
+forge app ls                  # every app, its port, up or down
+forge app logs my-api -f
+forge app stop my-api         # the name stays; start brings it back
+forge app rm my-api           # the name goes too
+```
+
+`start` works out what the folder is and where it runs:
+
+| Type | Detected by | Runs in | Runs |
+|---|---|---|---|
+| `go` | a `go.mod` inside your Go folder | godev | `go build`, then the binary |
+| `vite` | `vite` in `package.json` | the default PHP container | `vite --host 0.0.0.0 --port $PORT` |
+| `node` | a `dev` script in `package.json` | the default PHP container | `npm run dev` (or pnpm, yarn) |
+
+Your program gets its port in `PORT` (and `HOST=0.0.0.0`) and must listen there.
+Without `--port`, forge picks a free one from 8090 and keeps it for that name.
+Everything you pass is remembered, so a later `forge app start my-api` repeats it.
+
+```bash
+forge app start my-api-t5 --port 8105 -C my-api --main ./cmd/server   # from anywhere
+forge app start shop --type vite                                        # say the type
+forge app start docs --in php84 -- 'php -S 0.0.0.0:$PORT'           # any command
+forge url my-api --json                                                 # {"type":"app",...}
+```
+
+With `--in`, what follows `--` is run by bash in that container: quote `$PORT`
+in single quotes so your own shell leaves it alone.
+
+Running `start` again is safe: if nothing changed it does nothing; if the code
+changed, Go rebuilds and restarts. A build that fails prints the compiler's
+errors and leaves the running version up. The app's output is in
+`custom/apps/<name>.log`.
+
+An app's name answers before a project folder of the same name. Names are
+lowercase letters, digits and single dashes; `mail` is Mailpit's.
+
+**Vite 6 and later** refuse host names they do not know. Allow yours in
+`vite.config.js`:
+
+```js
+export default { server: { allowedHosts: ['.phpforge.dev'] } }
+```
+
+Live reload works: websockets go through.
 
 ### 🐞 Xdebug
 

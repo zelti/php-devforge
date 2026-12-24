@@ -105,6 +105,30 @@ but this environment serves ]] .. table.concat(have, ", ") .. [[.</p>
 end
 
 
+-- `forge app`: a program that serves HTTP itself (Go, Vite, a Node server),
+-- running in one of our containers. forge writes /etc/forge-proxy/<name> with
+-- "<service>:<port>", and <name>.<dev domain> is sent there instead of to a
+-- folder. Both the name and the file's content are checked before use: the
+-- name becomes a path, the content becomes the address we connect to.
+local function app_name_ok(name)
+    return (name:match("^[a-z0-9][a-z0-9%-]*[a-z0-9]$") or name:match("^[a-z0-9]$"))
+           and not name:find("%-%-") and #name <= 63
+end
+
+local function app_target(host, dev_domain)
+    if not host or not dev_domain then return nil end
+    local name = host:lower():match("^([^%.]+)%." .. dev_domain:lower():gsub("([%.%-])", "%%%1") .. "$")
+    if not name or not app_name_ok(name) then return nil end
+    local f = io.open("/etc/forge-proxy/" .. name, "r")
+    if not f then return nil end
+    local line = f:read("*l") or ""
+    f:close()
+    local svc, port = line:match("^([a-z0-9]+dev):([0-9]+)$")
+    port = tonumber(port)
+    if not svc or not port or port < 1024 or port > 65535 then return nil end
+    return svc .. ":" .. port
+end
+
 local host = ngx.var.host
 local dev_domain = ngx.var.dev_domain
 local default_version = ngx.var.php_version
@@ -117,6 +141,16 @@ end
 
 -- Escape the dots, or "phpforge.dev" would match "phpforgeXdev" too.
 local domain = dev_domain:gsub("%.", "%%.")
+
+-- An app registered with `forge app` wins over a folder of the same name: hand
+-- it to the @forge_app location, which proxies and skips the PHP and static
+-- rules. That location has its own (empty) rewrite_by_lua, so this does not
+-- run twice.
+local app = app_target(host, dev_domain)
+if app then
+    ngx.var.forge_upstream = "http://" .. app
+    return ngx.exec("@forge_app")
+end
 
 -- --pNN chooses the PHP version for this request. Exactly two digits, so a crafted
 -- host cannot inject anything into the backend address.

@@ -87,6 +87,27 @@ container: `forge run go test ./...`, `forge run go vet ./...`,
 `docker exec godev` by hand. If Go is off, tell the user `forge go on <folder>`
 turns it on; do not run it yourself — it restarts containers.
 
+## Apps that serve themselves (Go, Vite, Node)
+
+A Go program, a Vite dev server or a Node server is served with `forge app`, not
+by Apache from a folder:
+
+```bash
+forge app start <name> [-C DIR] [--port N] [--type go|vite|node] [--main ./cmd/x]
+forge app ls --json        # name, type, port, running, pid, url, log
+forge app logs <name>      # or read the "log" path from ls --json
+forge url <name> --json    # {"type":"app","url":"https://<name>.<domain>",...}
+forge app stop <name>   /   forge app rm <name>
+```
+
+`start` is idempotent: run it again after editing code (Go rebuilds and
+restarts; nothing changed means nothing happens). A failed build exits 1 with
+the compiler's errors on stderr and leaves the running version up. The program
+must listen on `$PORT` (forge also sets `HOST=0.0.0.0`). For Vite 6+, the
+project's `vite.config` needs `server.allowedHosts: ['.phpforge.dev']` or it
+answers "Blocked request". Do not start dev servers by hand with `forge run` —
+they die with the command and have no URL.
+
 ## Which URL serves this project
 
 Two ways to reach the same code:

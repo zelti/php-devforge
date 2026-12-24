@@ -30,3 +30,6 @@
 /sites/
 # The Go container's placeholder mount while GO_PROJECTS_DIR is unset.
 /custom/go/
+# `forge app`: registry, logs and proxy targets, all per machine.
+/custom/apps/
+/custom/proxy/

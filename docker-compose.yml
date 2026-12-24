@@ -60,6 +60,8 @@ services:
       # `forge tunnel auth set` writes the htpasswd here; a site added with
       # --protect asks for it, and only through the tunnel.
       - ./custom/cloudflared:/etc/forge-tunnel:ro
+      # `forge app`: one file per app name, "<service>:<port>", read per request.
+      - ./custom/proxy:/etc/forge-proxy:ro
     container_name: apachedev
     hostname: ${USERNAME}-apachedev
     environment:
@@ -120,6 +122,8 @@ services:
       - ./certificates:/etc/nginx/ssl/:ro
       - ${PROJECTS_DIR:-/home/php-devforge/public_html}:/home/php-devforge/public_html
       - ./custom/cloudflared:/etc/forge-tunnel:ro
+      # `forge app`: one file per app name, "<service>:<port>", read per request.
+      - ./custom/proxy:/etc/forge-proxy:ro
     environment:
       - DEV_DOMAIN=${DEV_DOMAIN}
       - PHP_VERSION=${PHP_VERSION}
@@ -249,6 +253,8 @@ services:
       - ${GO_PROJECTS_DIR:-./custom/go}:${GO_PROJECTS_DIR:-/go-projects}
       - datagodev:/go-cache
       - ./.caroot:/caroot:ro
+      # `forge app`: logs and pids, readable from the host.
+      - ./custom/apps:/forge-apps
     environment:
       - PUID=${PUID:-1000}
       - PGID=${PGID:-1000}

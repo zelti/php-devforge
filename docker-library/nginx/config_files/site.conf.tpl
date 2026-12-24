@@ -19,6 +19,13 @@ gzip_vary on;
 # The backend used to be picked by a map listing every version, which meant editing
 # this file to add one. resolve_docroot.lua sets it from the host instead.
 
+# For `forge app` (common_server_config): keep a websocket upgrade, and let
+# ordinary requests keep their connection alive. Only valid at http level.
+map $http_upgrade $forge_connection_upgrade {
+    default upgrade;
+    ''      '';
+}
+
 # Mail catcher UI. nginx prefers an exact server_name over a regex one regardless
 # of order, so this wins over the wildcard below without needing a load-order trick
 # the way Apache does.

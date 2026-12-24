@@ -9,8 +9,6 @@
 # has here (docker-compose.yml says why). So a host directory needs no
 # translating, only checking that it is inside -- with -P on both sides, so a
 # symlinked spelling of the same folder still counts.
-go_dir() { sed -ne 's/^GO_PROJECTS_DIR=//p' .env 2>/dev/null | head -1; }
-
 go_wd() { # host dir -> the same dir, resolved; 1 when Go is off or it is outside
     local root abs
     is_on go || return 1
@@ -33,8 +31,6 @@ need_go() {
     exit 1
 }
 
-# Plain `bash -c`, not the login shell the PHP side needs for nvm: Debian's
-# /etc/profile resets PATH and would drop Go from it.
 run_go() { # dir-or-empty, command...
     local dir="$1" wd root; shift
     need_go
@@ -50,10 +46,7 @@ run_go() { # dir-or-empty, command...
             exit 1
         }
     fi
-    local cmdline; cmdline="$(printf '%q ' "$@")"
-    local tty=(); [ -t 0 ] && [ -t 1 ] && tty=(-t)
-    exec docker exec -i "${tty[@]+"${tty[@]}"}" -u devforge -w "$wd" \
-         godev bash -c "$cmdline"
+    exec_in godev devforge -c "$wd" "$@"
 }
 
 cmd_go() {
@@ -63,7 +56,7 @@ cmd_go() {
             if go_on; then
                 echo "  go:      ON"
                 echo "  folder:  $(go_dir)"
-                if grep -qx godev <<<"$(docker ps --format '{{.Names}}' 2>/dev/null)"; then
+                if container_running godev; then
                     echo "  version: $(docker exec godev go env GOVERSION 2>/dev/null || echo '?')"
                 else
                     echo "  godev is not running  (forge start)"
@@ -98,11 +91,7 @@ cmd_go() {
                 case "$abs/" in "$php_root"/*) err "$abs is inside your PHP projects folder; Go needs its own."; exit 1 ;; esac
                 case "$php_root/" in "$abs"/*) err "$abs holds your PHP projects folder; Go needs its own."; exit 1 ;; esac
             fi
-            if grep -q '^GO_PROJECTS_DIR=' .env; then
-                sed -i "s|^GO_PROJECTS_DIR=.*|GO_PROJECTS_DIR=${abs}|" .env
-            else
-                printf '\nGO_PROJECTS_DIR=%s\n' "$abs" >> .env
-            fi
+            env_set GO_PROJECTS_DIR "$abs"
             if is_on go; then compose_up; else cmd_profile on go; fi
             info "Go projects: $abs"
             echo "  Inside it, forge run uses Go:  forge run go test ./..."

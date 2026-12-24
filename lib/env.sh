@@ -67,6 +67,50 @@ env_has() { # file key
     grep -q "^$2=" "$1"
 }
 
+# ── Reading and writing this checkout's .env ──
+#
+# Every command reads its settings through these rather than its own sed: there
+# were fifteen of those, each with its own idea of what a missing file meant, and
+# the writes used `sed -i`, which BSD sed on macOS reads differently.
+
+env_get() { # key -> value, empty when the key or the file is missing
+    [ -f .env ] || return 0
+    env_value .env "$1"
+}
+
+# Replaces the key's first line, or adds it at the end when the file has none --
+# `forge images build` on a .env older than IMAGE_MODE changed nothing and said
+# it had. awk with ENVIRON, so a value holding | / & or \ arrives as written.
+# Written through the file rather than moved over it, for the reason migrate_env
+# gives.
+env_set() { # key value
+    local new
+    new="$(K="$1" V="$2" awk '
+        BEGIN { k = ENVIRON["K"] "="; v = ENVIRON["V"] }
+        !done && index($0, k) == 1 { print k v; done = 1; next }
+        { print }
+        END { if (!done) print k v }' .env)" || return 1
+    printf '%s\n' "$new" > .env
+}
+
+dev_domain()      { env_get DEV_DOMAIN; }
+projects_dir()    { env_get PROJECTS_DIR; }
+go_dir()          { env_get GO_PROJECTS_DIR; }
+current_version() { env_get PHP_VERSION | sed -n '/^[0-9]*$/p'; }
+
+# Absent in .env files written before the setting existed; compose defaults it too.
+image_mode() {
+    local m; m="$(env_get IMAGE_MODE)"
+    echo "${m:-missing (default)}"
+}
+
+# The network compose puts everything on. Named after the project, which is a
+# fixed literal in .env rather than the directory name.
+compose_network() {
+    local p; p="$(env_get COMPOSE_PROJECT_NAME)"
+    printf '%s_default\n' "${p:-php-devforge}"
+}
+
 in_list() { # needle list
     printf '%s\n' "$2" | grep -qxF "$1"
 }

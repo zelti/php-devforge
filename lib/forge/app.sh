@@ -17,10 +17,19 @@
 # type, each defining the same functions (a strategy):
 #   app_<type>_detect <host dir>   0 when the folder looks like this type
 #   app_<type>_service             the compose service it runs in
-#   app_<type>_build               only Go: compile, print the binary's hash
+#   app_<type>_build               optional: compile, print the result's hash
 #   app_<type>_command             the command line, given APP_* variables
 #   app_<type>_clean               optional: what rm removes inside the container
 # Everything else -- ports, the process, logs, the proxy file -- is shared here.
+
+# Shared by the types that are Node underneath (vite, node): the project's own
+# package manager, by its lockfile.
+app_node_runner() { # exec|run
+    if [ -f "$APP_DIR/pnpm-lock.yaml" ]; then echo "pnpm $1"
+    elif [ -f "$APP_DIR/yarn.lock" ]; then echo yarn
+    elif [ "$1" = exec ]; then echo "npx --no-install"
+    else echo "npm run"; fi
+}
 
 APPS_DIR="custom/apps"
 APPS_PROXY_DIR="custom/proxy"
@@ -30,11 +39,11 @@ APP_FIRST_PORT=8090
 # One per entry in APP_TYPES. Sourced by name rather than in a loop so
 # the linter follows them.
 # shellcheck source=lib/forge/apps/go.sh
-. ./lib/forge/apps/go.sh
+. "$FORGE_DIR"/lib/forge/apps/go.sh
 # shellcheck source=lib/forge/apps/vite.sh
-. ./lib/forge/apps/vite.sh
+. "$FORGE_DIR"/lib/forge/apps/vite.sh
 # shellcheck source=lib/forge/apps/node.sh
-. ./lib/forge/apps/node.sh
+. "$FORGE_DIR"/lib/forge/apps/node.sh
 
 # ── The registry ──
 
@@ -111,8 +120,6 @@ app_alive() { # name [service, while it is not saved yet] -> 0 when running
 }
 
 app_pid() { [ -f "$APPS_DIR/$1.pid" ] && cut -d' ' -f1 "$APPS_DIR/$1.pid"; }
-
-container_running() { grep -qx "$1" <<<"$(docker ps --format '{{.Names}}' 2>/dev/null)"; }
 
 port_open() { # service port -> 0 when something accepts on it
     app_exec "$1" '(exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null' "$2"
@@ -276,11 +283,11 @@ app_start() {
     APP_TYPE="$type"; APP_SERVICE="$svc"; APP_DIR="$dir"; APP_WD="$wd"
     APP_MAIN="$main"; APP_PORT="$port"; APP_CMD="$cmd"; APP_NAME="$name"
 
-    # Go compiles first, so a broken build fails here with the compiler's
-    # words, and the app that is running keeps running.
+    # A type that compiles (Go) does it first, so a broken build fails here
+    # with the compiler's words, and the app that is running keeps running.
     local hash=""
-    if [ "$type" = go ]; then
-        hash="$(app_go_build)" || exit 1
+    if declare -F "app_${type}_build" >/dev/null; then
+        hash="$("app_${type}_build")" || exit 1
     fi
 
     local changed=1 old_conf=""

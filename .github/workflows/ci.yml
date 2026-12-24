@@ -534,7 +534,10 @@ jobs:
 
       - name: start the stack
         run: |
-          docker compose up -d apachedev php83dev php84dev php85dev
+          export PATH="$HOME/.local/bin:$PATH"
+          # Through forge, not compose: it recreates apachedev, and forge retries
+          # the port Docker has not released yet (compose_up says why).
+          forge start apachedev php83dev php84dev php85dev
           docker compose ps
           # "running" only means the process started. The PHP entrypoints still
           # have setup to finish, and Apache serves in parallel, so wait for an
@@ -1518,7 +1521,7 @@ jobs:
           }
           self_signed() { [ "$(cert_field issuer)" = "$(cert_field subject)" ]; }
 
-          docker compose up -d --force-recreate apachedev
+          forge restart apachedev
           for i in $(seq 1 30); do
             curl -fsS -k --max-time 5 --resolve welcome.phpforge.dev:443:127.0.0.1 \
               https://welcome.phpforge.dev/ >/dev/null 2>&1 && break
@@ -1550,7 +1553,7 @@ jobs:
           # Put it back, or later steps would be testing the wrong certificate.
           forge profile off nginx
           mv /tmp/certs-aside/php-devforge.pem /tmp/certs-aside/php-devforge.key certificates/
-          docker compose up -d --force-recreate apachedev
+          forge restart apachedev
           for i in $(seq 1 30); do
             curl -fsS --max-time 5 --resolve welcome.phpforge.dev:443:127.0.0.1 \
               https://welcome.phpforge.dev/ >/dev/null 2>&1 && break

@@ -45,7 +45,11 @@ services:
       - NET_ADMIN
 
   apachedev:
-    build: ./docker-library/httpd
+    build:
+      context: ./docker-library/httpd
+      # forge_route.lua, the routing both web servers share.
+      additional_contexts:
+        lua: ./docker-library/lua
     image: ghcr.io/zelti/php-devforge/apache:dev
     pull_policy: ${IMAGE_MODE:-missing}
     ports:
@@ -109,7 +113,10 @@ services:
   # reason Apache is the default.
   nginxdev:
     profiles: ["nginx"]
-    build: ./docker-library/nginx
+    build:
+      context: ./docker-library/nginx
+      additional_contexts:
+        lua: ./docker-library/lua
     image: ghcr.io/zelti/php-devforge/nginx:dev
     pull_policy: ${IMAGE_MODE:-missing}
     container_name: nginxdev

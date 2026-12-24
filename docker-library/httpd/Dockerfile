@@ -25,6 +25,10 @@ RUN mkdir -p /etc/apache2/lua \
     && mkdir -p /etc/apache2/snippets
 
 COPY config_files/resolve_docroot.lua /etc/apache2/lua/resolve_docroot.lua
+# Shared with nginx: docker-library/lua, handed in as the "lua" build context
+# (docker-compose.yml's additional_contexts, publish.yml's build-contexts).
+# hadolint ignore=DL3022
+COPY --from=lua forge_route.lua /etc/apache2/lua/forge_route.lua
 #Shared vhost body
 COPY config_files/devlocal-common.conf /etc/apache2/snippets/devlocal-common.conf
 #Sites

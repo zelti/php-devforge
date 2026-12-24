@@ -30,7 +30,11 @@ RUN mkdir -p /etc/nginx/lua /etc/nginx/snippets
 COPY config_files/site.conf.tpl /etc/nginx/conf.d/site.conf.tpl 
 COPY config_files/common_server_config.conf.tpl /etc/nginx/conf.d/common_server_config.conf.tpl
 # El script Lua
-COPY config_files/resolve_docroot.lua /etc/nginx/lua/resolve_docroot.lua 
+COPY config_files/resolve_docroot.lua /etc/nginx/lua/resolve_docroot.lua
+# Shared with Apache: docker-library/lua, handed in as the "lua" build context
+# (docker-compose.yml's additional_contexts, publish.yml's build-contexts).
+# hadolint ignore=DL3022
+COPY --from=lua forge_route.lua /etc/nginx/lua/forge_route.lua
 #other config
 COPY config_files/config.main /etc/nginx/conf.d/config.main
 # 3. Crear carpeta de certificados

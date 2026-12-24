@@ -788,7 +788,8 @@ jobs:
           # The whole design rests on that, so it is asserted directly.
           n="$(COMPOSE_PROFILES='*' docker compose config --format json \
                | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["services"]["php85dev"]["volumes"]))')"
-          test "$n" = 5 || { echo "php85dev has $n volumes, expected 5"; exit 1; }
+          # 6: the shared four, forge app's /forge-apps, and the version's own.
+          test "$n" = 6 || { echo "php85dev has $n volumes, expected 6"; exit 1; }
 
           printf 'memory_limit = 333M\n' > custom/php.d/99-ci.ini
           printf 'memory_limit = 444M\n' > custom/8.3/php.d/99-ci.ini
@@ -958,6 +959,105 @@ jobs:
           forge status --json | grep -q '"go":{"on":false'
           if (cd "$G/app" && forge run --go pwd 2>/dev/null); then echo "ran with go off"; exit 1; fi
           echo "forge go ok"
+
+
+      # forge app keeps a program running in one of our containers and sends
+      # <name>.phpforge.dev to it: a Go binary in godev, a Node server in the
+      # PHP container. Through Apache here; the nginx step repeats the core.
+      - name: forge app serves a Go and a Node app at their own names
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          G="$RUNNER_TEMP/go-projects"
+          DIR="$(grep '^PROJECTS_DIR=' .env | cut -d= -f2-)"
+          forge go on "$G"
+          mkdir -p "$G/web/cmd/web"
+          printf 'module example.com/web\n\ngo 1.21\n' > "$G/web/go.mod"
+          cat > "$G/web/cmd/web/main.go" <<'GO'
+          package main
+
+          import (
+          	"fmt"
+          	"net/http"
+          	"os"
+          )
+
+          func main() {
+          	http.HandleFunc("/ws", func(w http.ResponseWriter, r *http.Request) {
+          		c, b, _ := w.(http.Hijacker).Hijack()
+          		defer c.Close()
+          		fmt.Fprint(b, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n")
+          		b.Flush()
+          	})
+          	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+          		fmt.Fprintf(w, "go v1 host=%s proto=%s q=%s\n", r.Host, r.Header.Get("X-Forwarded-Proto"), r.URL.RawQuery)
+          	})
+          	http.ListenAndServe(":"+os.Getenv("PORT"), nil)
+          }
+          GO
+          get() { curl -sk --max-time 10 --resolve "$1.phpforge.dev:443:127.0.0.1" "https://$1.phpforge.dev${2:-/}"; }
+          code() { curl -sk -o /dev/null -w '%{http_code}' --max-time 10 --resolve "$1.phpforge.dev:443:127.0.0.1" "https://$1.phpforge.dev/"; }
+
+          # Detected as Go, its only cmd/ found, a port picked, the name served.
+          (cd "$G/web" && forge app start web)
+          get web '/x?a=1&b=2' | tee /tmp/app.txt
+          grep -q 'go v1 host=web.phpforge.dev proto=https q=a=1&b=2$' /tmp/app.txt
+          # Nothing changed: nothing restarts.
+          (cd "$G/web" && forge app start web) > /tmp/again.txt
+          grep -q 'already up to date' /tmp/again.txt
+          # A websocket goes through (Vite's live reload needs it).
+          curl -sk --http1.1 -m 10 -i --resolve web.phpforge.dev:443:127.0.0.1 \
+            -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' \
+            -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' https://web.phpforge.dev/ws > /tmp/ws.txt || true
+          head -1 /tmp/ws.txt | grep -q ' 101 '
+
+          # A changed program is rebuilt and restarted; a broken one fails with
+          # the compiler's words and leaves the running one alone.
+          sed -i 's/go v1/go v2/' "$G/web/cmd/web/main.go"
+          (cd "$G/web" && forge app start web)
+          get web | grep -q 'go v2'
+          echo 'func broken( {' >> "$G/web/cmd/web/main.go"
+          if (cd "$G/web" && forge app start web 2>/tmp/build.err); then echo "a broken build started"; exit 1; fi
+          grep -q 'syntax error' /tmp/build.err
+          get web | grep -q 'go v2'
+          sed -i '$d' "$G/web/cmd/web/main.go"
+
+          # A second one by name from anywhere, on the port it is given.
+          forge app start web-t7 --port 8107 -C "$G/web" --main ./cmd/web
+          get web-t7 | grep -q 'host=web-t7.phpforge.dev'
+          forge url web-t7 --json | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["type"]=="app" and d["port"]==8107 and d["running"] is True and d["url"]=="https://web-t7.phpforge.dev", d'
+          forge app ls --json | python3 -c 'import json,sys; d={a["name"]:a for a in json.load(sys.stdin)}; assert set(d)=={"web","web-t7"} and d["web-t7"]["port"]==8107 and all(a["running"] for a in d.values()), d'
+          if forge app start web-t8 --port 8107 -C "$G/web" 2>/dev/null; then echo "two apps on one port"; exit 1; fi
+
+          # Stopped keeps the name (and says so); a restarted container is seen as
+          # down rather than trusted by pid; start brings it back.
+          forge app stop web-t7
+          test "$(code web-t7)" != 200
+          docker restart godev >/dev/null
+          forge app ls --json | python3 -c 'import json,sys; assert not any(a["running"] for a in json.load(sys.stdin))'
+          forge app start web
+          get web | grep -q 'go v2'
+
+          # A Node server in the PHP container, from the PHP projects.
+          mkdir -p "$DIR/projects/nodeapp"
+          printf '{"name":"n","private":true,"scripts":{"dev":"node server.js"}}\n' > "$DIR/projects/nodeapp/package.json"
+          printf 'require("http").createServer((q,s)=>s.end("node host="+q.headers.host+" bind="+process.env.HOST)).listen(process.env.PORT, process.env.HOST)\n' \
+            > "$DIR/projects/nodeapp/server.js"
+          (cd "$DIR/projects/nodeapp" && forge app start nodeapp)
+          get nodeapp | grep -q 'node host=nodeapp.phpforge.dev bind=0.0.0.0'
+          test -s "$(forge app ls --json | python3 -c 'import json,sys; print([a["log"] for a in json.load(sys.stdin) if a["name"]=="nodeapp"][0])')"
+
+          # Names that cannot be one.
+          for bad in mail a--b UPPER -x; do
+            if forge app start "$bad" -C "$G/web" 2>/dev/null; then echo "took the name $bad"; exit 1; fi
+          done
+
+          # rm takes the name back: the host is a folder lookup again.
+          forge app rm web; forge app rm web-t7; forge app rm nodeapp
+          forge app rm never-existed
+          test -z "$(ls custom/proxy)"
+          test "$(code web)" != 200
+          forge go off
+          echo "forge app ok"
 
       # sites/ is a shortcut tried before the full path, and both must keep working.
       - name: short and full paths both resolve
@@ -1362,6 +1462,25 @@ jobs:
             body="$(curl -sk --resolve "$h.phpforge.dev:443:127.0.0.1" "https://$h.phpforge.dev/index.php" || true)"
             printf '%s' "$body" | grep -q '<?php' && { echo "SOURCE LEAK on $h"; exit 1; }
           done
+          # forge app through nginx: the Lua jumps to @forge_app, past the
+          # PHP and static rules, and websockets still upgrade.
+          G="$RUNNER_TEMP/go-projects"
+          forge go on "$G"
+          forge app start web -C "$G/web"
+          for _ in $(seq 1 20); do
+            curl -sk --max-time 5 --resolve web.phpforge.dev:443:127.0.0.1 'https://web.phpforge.dev/a.php?q=1' \
+              | grep -q 'host=web.phpforge.dev proto=https q=q=1' && break
+            sleep 1
+          done
+          curl -sk --max-time 5 --resolve web.phpforge.dev:443:127.0.0.1 'https://web.phpforge.dev/a.php?q=1' \
+            | grep -q 'host=web.phpforge.dev proto=https q=q=1'
+          curl -sk --http1.1 -m 10 -i --resolve web.phpforge.dev:443:127.0.0.1 \
+            -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' \
+            -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' https://web.phpforge.dev/ws > /tmp/ws.txt || true
+          head -1 /tmp/ws.txt | grep -q ' 101 '
+          forge app rm web
+          forge go off
+          echo "forge app through nginx ok"
           echo "nginx ok"
           forge profile off nginx
           docker compose ps --services | grep -qx apachedev

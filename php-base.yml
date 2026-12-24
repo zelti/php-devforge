@@ -11,6 +11,9 @@
 
 services:
   php:
+    # tini as PID 1, so what `forge app` starts here (Vite, a Node server) and
+    # leaves behind gets reaped.
+    init: true
     volumes:
       - dataphp-devforge:/home/php-devforge
       - ${PROJECTS_DIR:-/home/php-devforge/public_html}:/home/php-devforge/public_html
@@ -18,6 +21,8 @@ services:
       # Settings for every version. Each service adds ./custom/<version> on top,
       # mounted at /usr/local/etc/php/version, which wins over this one.
       - ./custom/php.d:/usr/local/etc/php/custom.d:ro
+      # `forge app`: logs and pids, readable from the host.
+      - ./custom/apps:/forge-apps
     environment:
       - PHP_XDEBUG=${XDEBUG_ENABLE}
       - XDEBUG_IDKEY=${XDEBUG_IDKEY}

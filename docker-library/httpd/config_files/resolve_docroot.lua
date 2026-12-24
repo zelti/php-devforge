@@ -96,6 +96,30 @@ but this environment serves ]] .. table.concat(have, ", ") .. [[.</p>
     return apache2.DONE
 end
 
+-- `forge app`: a program that serves HTTP itself (Go, Vite, a Node server),
+-- running in one of our containers. forge writes /etc/forge-proxy/<name> with
+-- "<service>:<port>", and <name>.<dev domain> is sent there instead of to a
+-- folder. Both the name and the file's content are checked before use: the
+-- name becomes a path, the content becomes the address we connect to.
+local function app_name_ok(name)
+    return (name:match("^[a-z0-9][a-z0-9%-]*[a-z0-9]$") or name:match("^[a-z0-9]$"))
+           and not name:find("%-%-") and #name <= 63
+end
+
+local function app_target(host, dev_domain)
+    if not host or not dev_domain then return nil end
+    local name = host:lower():match("^([^%.]+)%." .. dev_domain:lower():gsub("([%.%-])", "%%%1") .. "$")
+    if not name or not app_name_ok(name) then return nil end
+    local f = io.open("/etc/forge-proxy/" .. name, "r")
+    if not f then return nil end
+    local line = f:read("*l") or ""
+    f:close()
+    local svc, port = line:match("^([a-z0-9]+dev):([0-9]+)$")
+    port = tonumber(port)
+    if not svc or not port or port < 1024 or port > 65535 then return nil end
+    return svc .. ":" .. port
+end
+
 function silly_mapper(r)
     local dev_domain = os.getenv("DEV_DOMAIN") 
     local host = r.hostname
@@ -106,6 +130,20 @@ function silly_mapper(r)
     if not dev_domain then
         r:err("ERROR: DEV_DOMAIN environment variable not set")
         return apache2.DECLINED
+    end
+
+    -- An app registered with `forge app` wins over a folder of the same name.
+    -- Handed to mod_proxy here, in translate-name, so mod_dir, .htaccess and
+    -- the PHP handler never see it. mod_proxy_http adds r.args itself.
+    local target = app_target(host, dev_domain)
+    if target then
+        local upgrade = (r.headers_in["Upgrade"] or ""):lower()
+        local scheme = (upgrade == "websocket") and "ws" or "http"
+        r.headers_in["X-Forwarded-Proto"] = r.is_https and "https" or "http"
+        r.filename = "proxy:" .. scheme .. "://" .. target .. r.uri
+        r.handler = "proxy-server"
+        r.proxyreq = apache2.PROXYREQ_REVERSE
+        return apache2.OK
     end
 
     -- The whole host is unusable when its PHP version is not installed, static

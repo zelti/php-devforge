@@ -270,7 +270,62 @@ igual que con PHP. La versión de Go queda fija en la imagen (`GO_VERSION` en
 con un mensaje claro en vez de descargar otra. Trae `sqlite3` para mirar una base
 de datos a mano.
 
-Por ahora el contenedor corre comandos; todavía no sirve tu app en una URL.
+Para servirla en una URL, mira la sección siguiente.
+
+### 🚀 Apps que se sirven solas: Go, Vite, Node
+
+Apache sirve PHP desde una carpeta. Un programa Go, el servidor de desarrollo de
+Vite o un servidor Node, en cambio, responden HTTP en su propio puerto. `forge app`
+deja uno corriendo en nuestros contenedores y le manda `https://<nombre>.<dominio>`:
+
+```bash
+cd ~/Proyectos/go/mi-api
+forge app start mi-api        # la compila, la corre, https://mi-api.phpforge.dev
+forge app ls                  # todas las apps, su puerto, arriba o caídas
+forge app logs mi-api -f
+forge app stop mi-api         # el nombre queda; start la vuelve a levantar
+forge app rm mi-api           # se va también el nombre
+```
+
+`start` averigua qué hay en la carpeta y dónde corre:
+
+| Tipo | Se detecta por | Corre en | Corre |
+|---|---|---|---|
+| `go` | un `go.mod` dentro de tu carpeta Go | godev | `go build` y después el binario |
+| `vite` | `vite` en `package.json` | el contenedor PHP por defecto | `vite --host 0.0.0.0 --port $PORT` |
+| `node` | un script `dev` en `package.json` | el contenedor PHP por defecto | `npm run dev` (o pnpm, yarn) |
+
+Tu programa recibe el puerto en `PORT` (y `HOST=0.0.0.0`) y tiene que escuchar ahí.
+Sin `--port`, forge elige uno libre desde 8090 y lo mantiene para ese nombre. Todo
+lo que pases queda guardado, así que un `forge app start mi-api` posterior lo repite.
+
+```bash
+forge app start mi-api-t5 --port 8105 -C mi-api --main ./cmd/server   # desde cualquier lado
+forge app start tienda --type vite                                      # decir el tipo
+forge app start docs --in php84 -- 'php -S 0.0.0.0:$PORT'           # cualquier comando
+forge url mi-api --json                                                 # {"type":"app",...}
+```
+
+Con `--in`, lo que va después de `--` lo corre bash en ese contenedor: pon
+`$PORT` entre comillas simples para que tu propia terminal no lo toque.
+
+Volver a correr `start` es seguro: si nada cambió, no hace nada; si cambió el
+código, Go recompila y reinicia. Una compilación que falla muestra los errores del
+compilador y deja arriba la versión que estaba corriendo. La salida de la app
+queda en `custom/apps/<nombre>.log`.
+
+El nombre de una app responde antes que una carpeta de proyecto con el mismo
+nombre. Los nombres llevan minúsculas, dígitos y guiones simples; `mail` es de
+Mailpit.
+
+**Vite 6 o más nuevo** rechaza nombres de host que no conoce. Permite el tuyo en
+`vite.config.js`:
+
+```js
+export default { server: { allowedHosts: ['.phpforge.dev'] } }
+```
+
+La recarga en vivo funciona: los websockets pasan.
 
 ### 🐞 Xdebug
 

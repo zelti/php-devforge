@@ -22,6 +22,8 @@ set $tunnel_origin "";
 # (a <host>.auth marker next to its .tunnel/ alias). auth_basic runs in the
 # access phase, after the Lua. A missing htpasswd is a 500, never an open site.
 set $forge_auth "off";
+# "http://<service>:<port>" when the host is an app registered with `forge app`.
+set $forge_upstream "";
 
 rewrite_by_lua_file /etc/nginx/lua/resolve_docroot.lua;
 
@@ -38,6 +40,26 @@ location ~ /\.ph(p[345]?|t|tml|ps)$ {
 
 location / {
     try_files $uri $uri/ @front_controller;
+}
+
+# `forge app`: the Lua jumps here for a host registered as an app. A variable
+# in proxy_pass needs a resolver; Docker's knows the service names. Long reads
+# and no buffering, for Vite's live reload and server-sent events.
+location @forge_app {
+    rewrite_by_lua_block { return }
+    resolver 127.0.0.11 ipv6=off valid=10s;
+    proxy_pass $forge_upstream;
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection $forge_connection_upgrade;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_buffering off;
+    proxy_read_timeout 1h;
+    proxy_send_timeout 1h;
 }
 
 # Reached when the URL is neither a file nor a directory -- exactly what Laravel's

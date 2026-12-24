@@ -83,7 +83,8 @@ project` adds it if missing).
 - `bin/forge` holds only what every command shares (output helpers, `.env` and
   version reading, `compose_up`, start/stop/run/shell), the help text and the
   dispatcher. Each area lives in `lib/forge/<area>.sh` — `tunnel`, `tunnel_dns`,
-  `tunnel_auth`, `go`, `profiles`, `url`, `json` — sourced explicitly near the
+  `tunnel_auth`, `go`, `profiles`, `url`, `json`, `app` (with one file per app
+  type in `lib/forge/apps/`) — sourced explicitly near the
   top of `bin/forge`. Those files hold definitions only; a new command goes in
   its area's file, or a new one sourced the same way, plus a line in the
   dispatcher. CI runs shellcheck with `-x` so it follows them.
